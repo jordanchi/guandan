@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Guandan</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%230f5c45'/><text x='16' y='22' text-anchor='middle' font-size='16' fill='%23e2b657'>G</text></svg>" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <section id="lobby" class="panel lobby">
+        <p class="eyebrow">Four players · two partnerships</p>
+        <h1>Guandan</h1>
+        <p class="lede">
+          Sit across from your partner, shed all 27 cards, and climb from 2 to Ace.
+        </p>
+        <label>
+          Your name
+          <input id="name" maxlength="16" placeholder="Player" />
+        </label>
+        <div class="row">
+          <button id="create" class="primary">Create table</button>
+        </div>
+        <div class="join">
+          <input id="code" maxlength="4" placeholder="CODE" />
+          <button id="join">Join table</button>
+        </div>
+        <p id="lobby-error" class="error" hidden></p>
+        <details>
+          <summary>How a hand works</summary>
+          <p>
+            Play counterclockwise. Follow with the same combination and a higher rank, or throw a bomb.
+            Three passes end the trick. Hearts of the current level are wild. Partners sit opposite.
+          </p>
+        </details>
+      </section>
+
+      <section id="table" hidden>
+        <header class="topbar">
+          <div>
+            <strong>Guandan</strong>
+            <span id="room-code" class="pill"></span>
+          </div>
+          <div class="levels">
+            <span>NS <b id="lvl-ns">2</b></span>
+            <span>EW <b id="lvl-ew">2</b></span>
+            <span>Level <b id="hand-level">2</b></span>
+          </div>
+          <div id="turn-banner" class="turn"></div>
+        </header>
+
+        <div class="felt">
+          <div id="seat-n" class="seat north"></div>
+          <div id="seat-w" class="seat west"></div>
+          <div class="center">
+            <div id="trick-label" class="trick-label">Waiting</div>
+            <div id="center-plays" class="center-plays"></div>
+          </div>
+          <div id="seat-e" class="seat east"></div>
+          <div id="seat-s" class="seat south"></div>
+        </div>
+
+        <div id="status" class="status"></div>
+        <p id="table-error" class="error table-error" hidden></p>
+        <div id="hand" class="hand"></div>
+        <div class="actions">
+          <button id="hint">Hint</button>
+          <button id="pass">Pass</button>
+          <button id="play" class="primary">Play</button>
+          <button id="start" class="primary" hidden>Start match</button>
+          <button id="next" class="primary" hidden>Next hand</button>
+        </div>
+        <ol id="log" class="log"></ol>
+      </section>
+    </div>
+    <script src="/app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,277 @@
+const lobby = document.getElementById("lobby");
+const table = document.getElementById("table");
+const lobbyError = document.getElementById("lobby-error");
+const tableError = document.getElementById("table-error");
+
+const state = {
+  playerId: localStorage.getItem("guandan-id") || crypto.randomUUID(),
+  name: localStorage.getItem("guandan-name") || "",
+  ws: null,
+  view: null,
+  selected: new Set(),
+};
+
+localStorage.setItem("guandan-id", state.playerId);
+document.getElementById("name").value = state.name;
+
+function showError(el, message) {
+  el.hidden = !message;
+  el.textContent = message || "";
+}
+
+function connect() {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(`${proto}://${location.host}/ws`);
+  state.ws = ws;
+  ws.addEventListener("open", () => {
+    ws.send(JSON.stringify({ type: "hello", playerId: state.playerId, name: currentName() }));
+  });
+  ws.addEventListener("message", (event) => {
+    const msg = JSON.parse(event.data);
+    if (msg.type === "hello") {
+      state.playerId = msg.playerId;
+      state.ready = true;
+      localStorage.setItem("guandan-id", msg.playerId);
+    } else if (msg.type === "state") {
+      state.view = msg.state;
+      state.selected.clear();
+      render();
+    } else if (msg.type === "hint") {
+      state.selected = new Set(msg.cardIds || []);
+      renderHand();
+      updateActions();
+      if (!msg.cardIds.length) showError(tableError, "No beating play. You can pass.");
+    } else if (msg.type === "error") {
+      const target = lobby.hidden ? tableError : lobbyError;
+      showError(target, msg.message);
+    }
+  });
+  ws.addEventListener("close", () => {
+    showError(lobby.hidden ? tableError : lobbyError, "Disconnected. Refresh to reconnect.");
+  });
+}
+
+function currentName() {
+  const name = document.getElementById("name").value.trim() || "Player";
+  state.name = name;
+  localStorage.setItem("guandan-name", name);
+  return name;
+}
+
+function send(payload) {
+  showError(tableError, "");
+  showError(lobbyError, "");
+  if (!state.ws || state.ws.readyState !== 1) {
+    showError(lobbyError, "Not connected yet.");
+    return;
+  }
+  state.ws.send(JSON.stringify(payload));
+}
+
+function whenReady(fn) {
+  if (state.ws && state.ws.readyState === 1 && state.ready) {
+    fn();
+    return;
+  }
+  showError(lobbyError, "Connecting…");
+  const started = Date.now();
+  const timer = setInterval(() => {
+    if (state.ws && state.ws.readyState === 1 && state.ready) {
+      clearInterval(timer);
+      showError(lobbyError, "");
+      fn();
+    } else if (Date.now() - started > 4000) {
+      clearInterval(timer);
+      showError(lobbyError, "Could not connect to the table server.");
+    }
+  }, 50);
+}
+
+document.getElementById("create").onclick = () => {
+  currentName();
+  whenReady(() => {
+    send({ type: "hello", playerId: state.playerId, name: state.name });
+    send({ type: "create" });
+  });
+};
+document.getElementById("join").onclick = () => {
+  currentName();
+  const code = document.getElementById("code").value.trim().toUpperCase();
+  whenReady(() => {
+    send({ type: "hello", playerId: state.playerId, name: state.name });
+    send({ type: "join", code });
+  });
+};
+document.getElementById("play").onclick = () => {
+  const view = state.view;
+  if (view?.phase === "tributeReturn") {
+    const [cardId] = [...state.selected];
+    send({ type: "returnTribute", cardId });
+    return;
+  }
+  send({ type: "play", cardIds: [...state.selected] });
+};
+document.getElementById("pass").onclick = () => send({ type: "pass" });
+document.getElementById("hint").onclick = () => send({ type: "hint" });
+document.getElementById("start").onclick = () => send({ type: "start", fillEmpty: true });
+document.getElementById("next").onclick = () => send({ type: "nextHand" });
+
+function seatEl(view, absoluteSeat) {
+  const you = view.you ?? 0;
+  const rel = (absoluteSeat - you + 4) % 4;
+  return [document.getElementById("seat-s"), document.getElementById("seat-e"), document.getElementById("seat-n"), document.getElementById("seat-w")][rel];
+}
+
+function cardNode(card, { small = false, selected = false } = {}) {
+  const el = document.createElement("button");
+  el.className = `card${card.red ? " red" : ""}${small ? " small" : ""}${selected ? " selected" : ""}`;
+  el.dataset.id = card.id;
+  const rank = card.rank === "BJ" ? "BJ" : card.rank === "RJ" ? "RJ" : ({ 11: "J", 12: "Q", 13: "K", 14: "A" }[card.rank] || card.rank);
+  const suit = card.rank === "BJ" || card.rank === "RJ" ? "★" : ({ S: "♠", H: "♥", D: "♦", C: "♣" }[card.suit] || "");
+  el.innerHTML = `<span>${rank}</span><span class="suit">${suit}</span>`;
+  el.title = card.label;
+  return el;
+}
+
+function renderSeat(view, seat) {
+  const info = view.seats[seat];
+  const el = seatEl(view, seat);
+  const you = view.you;
+  const partner = you != null && seat === (you + 2) % 4;
+  el.className = `seat ${["south", "east", "north", "west"][(seat - (you ?? 0) + 4) % 4]}${view.turn === seat && view.phase === "playing" ? " active" : ""}${partner ? " partner" : ""}`;
+  const place = info.finished >= 0 ? ` · ${["1st", "2nd", "3rd", "4th"][info.finished]}` : "";
+  const who = info.name || "Empty seat";
+  el.innerHTML = `<div class="name">${escapeHtml(who)}${info.bot ? " (bot)" : ""}</div>
+    <div class="meta">${info.count} cards${place}${info.connected || info.bot || !info.name ? "" : " · away"}</div>`;
+}
+
+function renderCenter(view) {
+  const plays = document.getElementById("center-plays");
+  plays.innerHTML = "";
+  const label = document.getElementById("trick-label");
+  if (view.phase === "lobby") {
+    label.textContent = "Share the room code and start when ready.";
+    return;
+  }
+  if (view.phase === "tributeReturn") {
+    label.textContent = "Tribute: return a card of 10 or lower.";
+  } else if (view.trick?.current) {
+    label.textContent = view.trick.current.label;
+  } else if (view.phase === "playing") {
+    label.textContent = "Lead any legal combination.";
+  } else if (view.phase === "handOver" || view.phase === "matchOver") {
+    label.textContent = view.phase === "matchOver" ? "Match over" : "Hand over";
+  }
+  if (!view.trick) return;
+  view.trick.plays.forEach((play, seat) => {
+    if (!play) return;
+    const wrap = document.createElement("div");
+    wrap.style.textAlign = "center";
+    const title = document.createElement("div");
+    title.className = "meta";
+    title.textContent = view.seats[seat].name || `Seat ${seat + 1}`;
+    wrap.appendChild(title);
+    if (play.type === "pass") {
+      const chip = document.createElement("div");
+      chip.className = "pass-chip";
+      chip.textContent = "Pass";
+      wrap.appendChild(chip);
+    } else {
+      const row = document.createElement("div");
+      row.style.display = "flex";
+      row.style.gap = "2px";
+      row.style.justifyContent = "center";
+      play.cards.forEach((card) => row.appendChild(cardNode(card, { small: true })));
+      wrap.appendChild(row);
+    }
+    plays.appendChild(wrap);
+  });
+}
+
+function renderHand() {
+  const hand = document.getElementById("hand");
+  hand.innerHTML = "";
+  const view = state.view;
+  if (!view) return;
+  view.hand.forEach((card) => {
+    const node = cardNode(card, { selected: state.selected.has(card.id) });
+    node.onclick = () => {
+      if (state.selected.has(card.id)) state.selected.delete(card.id);
+      else state.selected.add(card.id);
+      renderHand();
+      updateActions();
+    };
+    hand.appendChild(node);
+  });
+}
+
+function render() {
+  const view = state.view;
+  if (!view) return;
+  lobby.hidden = true;
+  table.hidden = false;
+  document.getElementById("room-code").textContent = view.code;
+  document.getElementById("lvl-ns").textContent = view.levels[0];
+  document.getElementById("lvl-ew").textContent = view.levels[1];
+  document.getElementById("hand-level").textContent = view.handLevelLabel;
+  for (let seat = 0; seat < 4; seat++) renderSeat(view, seat);
+  renderCenter(view);
+  renderHand();
+  updateActions();
+
+  const myTurn = view.you != null && view.turn === view.you;
+  const playing = view.phase === "playing";
+  let status = "";
+  if (view.phase === "lobby") status = "Waiting in the lobby. Empty seats become bots when the host starts.";
+  else if (view.phase === "tributeReturn" && view.tribute?.pendingReturns?.includes(view.you)) {
+    status = "Select one card to return for tribute.";
+  } else if (playing && myTurn) status = "Your turn.";
+  else if (playing) status = `${view.seats[view.turn]?.name || "Someone"} to play.`;
+  else if (view.phase === "handOver") {
+    const r = view.lastResult;
+    status = r
+      ? `Hand over. ${view.seats[r.banker].name} finished first. Winner climbed ${r.gain || 0}.`
+      : "Hand over.";
+  } else if (view.phase === "matchOver") {
+    status = view.winnerTeam === view.yourTeam ? "Your team won the match." : "The other team won the match.";
+  }
+  document.getElementById("status").textContent = status;
+
+  const turnName = view.phase === "playing" ? view.seats[view.turn]?.name : view.phase;
+  document.getElementById("turn-banner").textContent = turnName ? `Now: ${turnName}` : "";
+
+  const log = document.getElementById("log");
+  log.innerHTML = "";
+  (view.log || []).forEach((entry) => {
+    const li = document.createElement("li");
+    li.textContent = entry.text;
+    log.appendChild(li);
+  });
+}
+
+function updateActions() {
+  const view = state.view;
+  if (!view) return;
+  const myTurn = view.you != null && view.turn === view.you;
+  const playing = view.phase === "playing";
+  const returning = view.phase === "tributeReturn" && view.tribute?.pendingReturns?.includes(view.you);
+  document.getElementById("play").disabled = !(
+    (playing && myTurn && state.selected.size) ||
+    (returning && state.selected.size === 1)
+  );
+  document.getElementById("play").textContent = returning ? "Return card" : "Play";
+  document.getElementById("pass").disabled = !(playing && myTurn && view.trick?.current);
+  document.getElementById("hint").disabled = !(playing && myTurn);
+  document.getElementById("start").hidden = !(view.phase === "lobby" && view.hostId === state.playerId);
+  document.getElementById("next").hidden = !(view.phase === "handOver" && view.hostId === state.playerId);
+}
+
+function escapeHtml(text) {
+  return String(text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+connect();

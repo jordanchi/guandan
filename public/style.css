@@ -1,0 +1,167 @@
+:root {
+  --felt: #0f5c45;
+  --felt-dark: #0a3d2e;
+  --ink: #1b1a16;
+  --cream: #f6f0e4;
+  --gold: #e2b657;
+  --red: #b42318;
+  --card: #fffdf8;
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+  font-family: "Avenir Next", "Segoe UI", sans-serif;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  background:
+    radial-gradient(circle at top, #1d7a5c, transparent 40%),
+    linear-gradient(180deg, #083226, #041c16);
+  color: var(--cream);
+}
+
+button, input {
+  font: inherit;
+}
+button {
+  border: 0;
+  border-radius: 999px;
+  padding: 0.7rem 1.1rem;
+  background: #184c3c;
+  color: var(--cream);
+  cursor: pointer;
+}
+button.primary { background: var(--gold); color: #2a2108; font-weight: 700; }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.lobby {
+  max-width: 420px;
+  margin: 8vh auto;
+  padding: 2rem;
+  background: rgba(8, 28, 22, 0.82);
+  border: 1px solid rgba(226, 182, 87, 0.35);
+  border-radius: 24px;
+  box-shadow: var(--shadow);
+}
+.eyebrow { letter-spacing: 0.14em; text-transform: uppercase; color: var(--gold); font-size: 0.75rem; }
+h1 { font-size: 3rem; margin: 0.2rem 0 0.6rem; }
+.lede { color: #d7cbb3; }
+label, .join { display: grid; gap: 0.4rem; margin: 1rem 0; }
+input {
+  border-radius: 12px;
+  border: 1px solid #3d6b5b;
+  background: #08241c;
+  color: white;
+  padding: 0.75rem 0.9rem;
+}
+.join { grid-template-columns: 1fr auto; align-items: end; }
+.row { display: flex; gap: 0.6rem; }
+.error { color: #ffb4a8; }
+.table-error { text-align: center; margin: 0.2rem 1rem 0; min-height: 1.2rem; }
+details { margin-top: 1.2rem; color: #d7cbb3; }
+
+.topbar, .actions, .status {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 0.8rem 1rem;
+}
+.levels { display: flex; gap: 0.8rem; }
+.pill, .turn {
+  display: inline-block;
+  margin-left: 0.5rem;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  background: rgba(255,255,255,0.08);
+}
+.turn { background: rgba(226, 182, 87, 0.18); color: var(--gold); }
+
+.felt {
+  position: relative;
+  margin: 0 1rem;
+  min-height: 420px;
+  border-radius: 28px;
+  background:
+    radial-gradient(circle at center, #187656, var(--felt) 55%, var(--felt-dark));
+  box-shadow: inset 0 0 0 10px #0c3b2d, var(--shadow);
+}
+.seat {
+  position: absolute;
+  width: 180px;
+  text-align: center;
+}
+.north { top: 16px; left: 50%; transform: translateX(-50%); }
+.south { bottom: 16px; left: 50%; transform: translateX(-50%); }
+.west { left: 16px; top: 50%; transform: translateY(-50%); }
+.east { right: 16px; top: 50%; transform: translateY(-50%); }
+.seat .name { font-weight: 700; }
+.seat .meta { color: #d5eadf; font-size: 0.9rem; }
+.seat.active .name { color: var(--gold); }
+.seat.partner .name::after { content: " · partner"; color: #b7e0cc; font-weight: 500; }
+
+.center {
+  position: absolute;
+  inset: 90px 160px;
+  display: grid;
+  place-items: center;
+  text-align: center;
+}
+.trick-label { color: #f3e6c4; margin-bottom: 0.6rem; }
+.center-plays {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 84px;
+}
+
+.hand {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 0.6rem 1rem 0.2rem;
+  min-height: 110px;
+}
+.card {
+  width: 52px;
+  height: 74px;
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--ink);
+  border: 1px solid #d9d0c1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 0.3rem;
+  font-weight: 700;
+  box-shadow: 0 2px 0 #cfc3ae;
+  cursor: pointer;
+  user-select: none;
+}
+.card.red { color: var(--red); }
+.card.selected { transform: translateY(-12px); outline: 2px solid var(--gold); }
+.card.small { width: 40px; height: 58px; font-size: 0.8rem; cursor: default; }
+.card .suit { font-size: 1.1rem; }
+.pass-chip {
+  padding: 0.3rem 0.6rem;
+  border-radius: 999px;
+  background: rgba(0,0,0,0.25);
+}
+
+.actions { justify-content: center; }
+.log {
+  margin: 0 1rem 1.2rem;
+  padding: 0.6rem 1.4rem;
+  color: #d7cbb3;
+  max-height: 140px;
+  overflow: auto;
+}
+
+@media (max-width: 720px) {
+  .felt { min-height: 520px; }
+  .center { inset: 120px 20px 150px; }
+  .west, .east { width: 120px; }
+  .card { width: 44px; height: 64px; }
+}
