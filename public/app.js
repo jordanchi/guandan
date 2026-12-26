@@ -1,6 +1,7 @@
 const lobby = document.getElementById("lobby");
 const table = document.getElementById("table");
 const lobbyError = document.getElementById("lobby-error");
+const lobbyNotice = document.getElementById("lobby-notice");
 const tableError = document.getElementById("table-error");
 
 const state = {
@@ -9,10 +10,19 @@ const state = {
   ws: null,
   token: null,
   transport: null,
+  ready: false,
+  roomCode: null,
+  roomVersion: 0,
   view: null,
   selected: new Set(),
   handOrder: [],
   handOrderKey: "",
+  reconnecting: false,
+  autoRejoining: false,
+  pollTimer: null,
+  pollInFlight: false,
+  pollFailures: 0,
+  httpQueue: Promise.resolve(),
 };
 let drag = null;
 
@@ -24,22 +34,94 @@ function showError(el, message) {
   el.textContent = message || "";
 }
 
+function showNotice(message) {
+  lobbyNotice.hidden = !message;
+  lobbyNotice.textContent = message || "";
+}
+
+function returnToHome(notice) {
+  localStorage.removeItem("guandan-room");
+  state.view = null;
+  state.roomCode = null;
+  state.roomVersion = 0;
+  state.selected.clear();
+  state.handOrder = [];
+  state.handOrderKey = "";
+  drag = null;
+  hideGhost();
+  clearDropTargets();
+  table.hidden = true;
+  lobby.hidden = false;
+  document.getElementById("code").value = "";
+  showError(tableError, "");
+  showError(lobbyError, "");
+  showNotice(notice || "");
+}
+
 function onServerMessage(msg) {
+  if (!msg || typeof msg !== "object") return;
   if (msg.type === "hello") {
     state.playerId = msg.playerId;
     state.ready = true;
     localStorage.setItem("guandan-id", msg.playerId);
   } else if (msg.type === "state") {
-    state.view = msg.state;
-    localStorage.setItem("guandan-room", msg.state.code);
-    state.selected.clear();
+    const next = msg.state;
+    const incomingVersion = Number(msg.version) || 0;
+    if (
+      incomingVersion > 0 &&
+      state.roomCode === next.code &&
+      incomingVersion < state.roomVersion
+    ) {
+      return;
+    }
+    const prev = state.view;
+    const sameTableAndVersion =
+      incomingVersion > 0 &&
+      prev &&
+      prev.code === next.code &&
+      incomingVersion === state.roomVersion;
+    state.roomCode = next.code;
+    if (incomingVersion > 0) state.roomVersion = incomingVersion;
+    state.view = next;
+    state.autoRejoining = false;
+    localStorage.setItem("guandan-room", next.code);
+    showNotice("");
+    if (sameTableAndVersion) return;
+
+    const handChanged =
+      !prev ||
+      prev.code !== next.code ||
+      prev.handNumber !== next.handNumber ||
+      prev.phase !== next.phase ||
+      prev.hand.length !== next.hand.length;
+    if (handChanged) {
+      state.selected.clear();
+    } else {
+      const validIds = new Set(next.hand.map((card) => card.id));
+      for (const id of [...state.selected]) {
+        if (!validIds.has(id)) state.selected.delete(id);
+      }
+    }
     render();
+    schedulePoll(450);
+  } else if (msg.type === "ended") {
+    if (!lobby.hidden && !state.view) return;
+    returnToHome(msg.byHost ? "" : msg.message || "The host ended the game.");
   } else if (msg.type === "hint") {
     state.selected = new Set(msg.cardIds || []);
     renderHand();
     updateActions();
     if (!msg.cardIds.length) showError(tableError, "No beating play. You can pass.");
   } else if (msg.type === "error") {
+    if (
+      state.autoRejoining &&
+      (msg.message === "No table with that code." || msg.message === "That table has ended.")
+    ) {
+      localStorage.removeItem("guandan-room");
+      state.autoRejoining = false;
+      return;
+    }
+    state.autoRejoining = false;
     const target = lobby.hidden ? tableError : lobbyError;
     showError(target, msg.message);
   }
@@ -49,7 +131,13 @@ function connectWebSocket() {
   return new Promise((resolve) => {
     const proto = location.protocol === "https:" ? "wss" : "ws";
     let settled = false;
-    const ws = new WebSocket(`${proto}://${location.host}/ws`);
+    let ws;
+    try {
+      ws = new WebSocket(`${proto}://${location.host}/ws`);
+    } catch {
+      resolve(false);
+      return;
+    }
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
@@ -60,13 +148,20 @@ function connectWebSocket() {
       ws.send(JSON.stringify({ type: "hello", playerId: state.playerId, name: currentName() }));
     });
     ws.addEventListener("message", (event) => {
-      const msg = JSON.parse(event.data);
+      let msg;
+      try {
+        msg = JSON.parse(event.data);
+      } catch {
+        return;
+      }
       onServerMessage(msg);
       if (!settled && msg.type === "hello") {
         settled = true;
         clearTimeout(timer);
         state.ws = ws;
         state.transport = "ws";
+        state.reconnecting = false;
+        showError(lobby.hidden ? tableError : lobbyError, "");
         resolve(true);
       }
     });
@@ -77,9 +172,10 @@ function connectWebSocket() {
       resolve(false);
     });
     ws.addEventListener("close", () => {
-      if (state.transport === "ws") {
+      if (state.ws === ws && state.transport === "ws") {
+        state.ws = null;
         state.ready = false;
-        showError(lobby.hidden ? tableError : lobbyError, "Disconnected. Refresh to reconnect.");
+        recoverConnection();
       }
     });
   });
@@ -89,35 +185,103 @@ async function connectHttp() {
   const res = await fetch("/api/connect", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ playerId: state.playerId, name: currentName() }),
+    body: JSON.stringify({
+      playerId: state.playerId,
+      name: currentName(),
+      roomCode: state.roomCode || undefined,
+    }),
   });
   if (!res.ok) throw new Error("connect failed");
   const data = await res.json();
   state.token = data.token;
   state.transport = "http";
+  state.reconnecting = false;
+  state.pollFailures = 0;
   (data.messages || []).forEach(onServerMessage);
-  pollLoop();
+  schedulePoll(450);
 }
 
-async function pollLoop() {
-  while (state.transport === "http" && state.token) {
+async function recoverConnection() {
+  if (state.reconnecting) return;
+  state.reconnecting = true;
+  const target = lobby.hidden ? tableError : lobbyError;
+  showError(target, "Reconnecting…");
+  let delay = 500;
+  while (state.reconnecting) {
     try {
-      const res = await fetch(`/api/poll?token=${encodeURIComponent(state.token)}`);
-      if (!res.ok) throw new Error("poll failed");
-      const data = await res.json();
-      (data.messages || []).forEach(onServerMessage);
+      const wsOk = await connectWebSocket();
+      if (!wsOk) await connectHttp();
+      state.reconnecting = false;
+      showError(target, "");
+      if (state.roomCode) {
+        send({ type: "join", code: state.roomCode, name: currentName() });
+      }
+      return;
     } catch {
-      state.ready = false;
-      showError(lobby.hidden ? tableError : lobbyError, "Disconnected. Refresh to reconnect.");
+      await new Promise((r) => setTimeout(r, delay));
+      delay = Math.min(delay * 2, 4000);
+    }
+  }
+}
+
+function schedulePoll(delayMs = 450) {
+  if (state.transport !== "http") return;
+  if (state.pollTimer) {
+    clearTimeout(state.pollTimer);
+    state.pollTimer = null;
+  }
+  if (!state.roomCode) return;
+  state.pollTimer = setTimeout(() => {
+    state.pollTimer = null;
+    runPollOnce();
+  }, delayMs);
+}
+
+async function runPollOnce() {
+  if (state.transport !== "http" || !state.roomCode || state.pollInFlight) return;
+  state.pollInFlight = true;
+  const activeCode = state.roomCode;
+  try {
+    if (!state.token) await connectHttp();
+    const params = new URLSearchParams({
+      token: state.token || "",
+      playerId: state.playerId,
+      name: currentName(),
+      roomCode: activeCode,
+      since: String(state.roomVersion || 0),
+    });
+    const res = await fetch(`/api/poll?${params.toString()}`, { cache: "no-store" });
+    if (res.status === 401) {
+      await connectHttp();
+      state.pollFailures = 0;
+      schedulePoll(250);
       return;
     }
+    if (!res.ok) throw new Error(`poll ${res.status}`);
+    const data = await res.json();
+    if (state.pollFailures >= 2) {
+      showError(lobby.hidden ? tableError : lobbyError, "");
+    }
+    state.pollFailures = 0;
+    (data.messages || []).forEach(onServerMessage);
+    if (state.roomCode) schedulePoll(450);
+  } catch {
+    state.pollFailures += 1;
+    if (state.pollFailures >= 2 && state.roomCode) {
+      showError(tableError, "Connection hiccup — reconnecting…");
+    }
+    const backoff = Math.min(500 * Math.pow(2, state.pollFailures - 1), 4000);
+    if (state.roomCode) schedulePoll(backoff);
+  } finally {
+    state.pollInFlight = false;
   }
 }
 
 function rejoinSavedRoom() {
   const code = localStorage.getItem("guandan-room");
   if (!code || !isConnected()) return;
-  send({ type: "join", code });
+  state.autoRejoining = true;
+  send({ type: "join", code, name: currentName() });
 }
 
 async function connect() {
@@ -140,6 +304,29 @@ function currentName() {
   return name;
 }
 
+async function postHttpMessage(payload, allowRetry = true) {
+  if (!state.token) await connectHttp();
+  const res = await fetch("/api/message", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      token: state.token,
+      playerId: state.playerId,
+      name: currentName(),
+      roomCode: state.roomCode || undefined,
+      message: payload,
+    }),
+  });
+  if (res.status === 401 && allowRetry) {
+    await connectHttp();
+    return postHttpMessage(payload, false);
+  }
+  if (!res.ok) throw new Error(`message ${res.status}`);
+  const data = await res.json();
+  if (data.token) state.token = data.token;
+  (data.messages || []).forEach(onServerMessage);
+}
+
 function send(payload) {
   showError(tableError, "");
   showError(lobbyError, "");
@@ -147,18 +334,19 @@ function send(payload) {
     state.ws.send(JSON.stringify(payload));
     return;
   }
-  if (state.transport === "http" && state.token) {
-    fetch("/api/message", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ token: state.token, message: payload }),
-    })
-      .then((res) => res.json())
-      .then((data) => (data.messages || []).forEach(onServerMessage))
-      .catch(() => showError(lobby.hidden ? tableError : lobbyError, "Could not reach the table server."));
+  if (state.transport === "http") {
+    state.httpQueue = state.httpQueue
+      .then(() => postHttpMessage(payload))
+      .catch(() =>
+        showError(
+          lobby.hidden ? tableError : lobbyError,
+          "Could not reach the table server. Please try again."
+        )
+      );
     return;
   }
-  showError(lobbyError, "Not connected yet.");
+  showError(lobby.hidden ? tableError : lobbyError, "Reconnecting…");
+  recoverConnection();
 }
 
 function isConnected() {
@@ -187,18 +375,18 @@ function whenReady(fn) {
 }
 
 document.getElementById("create").onclick = () => {
-  currentName();
+  const name = currentName();
+  showNotice("");
   whenReady(() => {
-    send({ type: "hello", playerId: state.playerId, name: state.name });
-    send({ type: "create" });
+    send({ type: "create", name });
   });
 };
 document.getElementById("join").onclick = () => {
-  currentName();
+  const name = currentName();
   const code = document.getElementById("code").value.trim().toUpperCase();
+  showNotice("");
   whenReady(() => {
-    send({ type: "hello", playerId: state.playerId, name: state.name });
-    send({ type: "join", code });
+    send({ type: "join", code, name });
   });
 };
 document.getElementById("play").onclick = () => {
@@ -214,11 +402,17 @@ document.getElementById("pass").onclick = () => send({ type: "pass" });
 document.getElementById("hint").onclick = () => send({ type: "hint" });
 document.getElementById("start").onclick = () => send({ type: "start", fillEmpty: true });
 document.getElementById("next").onclick = () => send({ type: "nextHand" });
+document.getElementById("end-game").onclick = () => send({ type: "endGame" });
 
 function seatEl(view, absoluteSeat) {
   const you = view.you ?? 0;
   const rel = (absoluteSeat - you + 4) % 4;
-  return [document.getElementById("seat-s"), document.getElementById("seat-e"), document.getElementById("seat-n"), document.getElementById("seat-w")][rel];
+  return [
+    document.getElementById("seat-s"),
+    document.getElementById("seat-e"),
+    document.getElementById("seat-n"),
+    document.getElementById("seat-w"),
+  ][rel];
 }
 
 function cardNode(card, { small = false, selected = false } = {}) {
@@ -457,11 +651,13 @@ function render() {
     li.textContent = entry.text;
     log.appendChild(li);
   });
+  log.scrollTop = log.scrollHeight;
 }
 
 function updateActions() {
   const view = state.view;
   if (!view) return;
+  const isHost = view.hostId === state.playerId;
   const myTurn = view.you != null && view.turn === view.you;
   const playing = view.phase === "playing";
   const returning = view.phase === "tributeReturn" && view.tribute?.pendingReturns?.includes(view.you);
@@ -472,8 +668,9 @@ function updateActions() {
   document.getElementById("play").textContent = returning ? "Return card" : "Play";
   document.getElementById("pass").disabled = !(playing && myTurn && view.trick?.current);
   document.getElementById("hint").disabled = !(playing && myTurn);
-  document.getElementById("start").hidden = !(view.phase === "lobby" && view.hostId === state.playerId);
-  document.getElementById("next").hidden = !(view.phase === "handOver" && view.hostId === state.playerId);
+  document.getElementById("start").hidden = !(view.phase === "lobby" && isHost);
+  document.getElementById("next").hidden = !(view.phase === "handOver" && isHost);
+  document.getElementById("end-game").hidden = !isHost;
 }
 
 function escapeHtml(text) {

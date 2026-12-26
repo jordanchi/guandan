@@ -67,6 +67,9 @@ function findPlayerSeat(room, playerId) {
 }
 
 function sit(room, player, seat) {
+  if (room.phase === "ended") {
+    return { error: "That table has ended." };
+  }
   if (room.phase !== "lobby" && room.phase !== "handOver" && room.phase !== "matchOver") {
     if (findPlayerSeat(room, player.id) === -1) {
       return { error: "That table is already playing." };
@@ -531,6 +534,15 @@ function nextHand(room, playerId) {
   return { ok: true };
 }
 
+function endGame(room, playerId) {
+  if (room.hostId !== playerId) {
+    return { error: "Only the host can end the game." };
+  }
+  room.phase = "ended";
+  pushLog(room, "The host ended the game.");
+  return { ok: true };
+}
+
 function viewFor(room, playerId) {
   const seat = findPlayerSeat(room, playerId);
   const you = seat === -1 ? null : seat;
@@ -603,6 +615,7 @@ module.exports = {
   passTurn,
   applyReturn,
   nextHand,
+  endGame,
   viewFor,
   findPlayerSeat,
   startHand,

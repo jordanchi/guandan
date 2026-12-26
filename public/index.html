@@ -26,6 +26,7 @@
           <input id="code" maxlength="4" placeholder="CODE" />
           <button id="join">Join table</button>
         </div>
+        <p id="lobby-notice" class="notice" hidden></p>
         <p id="lobby-error" class="error" hidden></p>
         <details>
           <summary>How a hand works</summary>
@@ -47,7 +48,10 @@
             <span>EW <b id="lvl-ew">2</b></span>
             <span>Level <b id="hand-level">2</b></span>
           </div>
-          <div id="turn-banner" class="turn"></div>
+          <div class="topbar-right">
+            <div id="turn-banner" class="turn"></div>
+            <button id="end-game" class="danger" hidden>End game</button>
+          </div>
         </header>
 
         <div class="felt">

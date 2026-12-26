@@ -6,14 +6,16 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "build": "node --check server.js && node --check game/cards.js && node --check game/combos.js && node --check game/engine.js && node --check game/bot.js",
+    "build": "node --check server.js && node --check game/cards.js && node --check game/combos.js && node --check game/ai.js && node --check game/engine.js && node --check game/bot.js && node --check game/db.js && node scripts/migrate.mjs",
     "test": "node --test test/*.test.js"
   },
   "engines": {
     "node": ">=18"
   },
   "dependencies": {
+    "@electric-sql/pglite": "^0.6.4",
     "express": "^4.21.2",
+    "pg": "^8.23.1",
     "ws": "^8.18.0"
   }
 }
