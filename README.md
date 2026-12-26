@@ -15,7 +15,7 @@ Open [http://localhost:3000](http://localhost:3000).
 2. Share the four-letter room code so others can join.
 3. The host starts the match. Any empty seat is filled with a simple bot, so one person can try a full hand. Real players can join before the start and take those seats.
 
-Play proceeds counterclockwise. Select cards, then **Play**. **Pass** is allowed only when following. **Hint** suggests a legal play on your turn. Drag a card onto another card in your hand to rearrange it. That order stays in this browser for the current hand and does not change what the server accepts.
+Play proceeds counterclockwise. Select cards, then **Play**. **Pass** is allowed only when following. **Hint** suggests a legal play on your turn. Click and hold a card, then drop it on another card to swap their places. That order stays in this browser for the current hand and does not change what the server accepts.
 
 ## Rules implemented
 

@@ -318,14 +318,43 @@ function orderedHand(view) {
   return state.handOrder.map((id) => byId.get(id)).filter(Boolean);
 }
 
-function moveCard(fromId, toId) {
+function swapCards(fromId, toId) {
   if (!fromId || !toId || fromId === toId) return;
-  const order = state.handOrder.filter((id) => id !== fromId);
-  const at = order.indexOf(toId);
-  if (at < 0) return;
-  order.splice(at, 0, fromId);
-  state.handOrder = order;
-  if (state.handOrderKey) localStorage.setItem(state.handOrderKey, JSON.stringify(order));
+  const from = state.handOrder.indexOf(fromId);
+  const to = state.handOrder.indexOf(toId);
+  if (from < 0 || to < 0) return;
+  state.handOrder[from] = toId;
+  state.handOrder[to] = fromId;
+  if (state.handOrderKey) localStorage.setItem(state.handOrderKey, JSON.stringify(state.handOrder));
+}
+
+function clearDropTargets() {
+  document.querySelectorAll("#hand .card.drop-target").forEach((node) => node.classList.remove("drop-target"));
+}
+
+function showGhost(card, x, y) {
+  const ghost = document.getElementById("drag-ghost");
+  const rank = card.rank === "BJ" ? "BJ" : card.rank === "RJ" ? "RJ" : ({ 11: "J", 12: "Q", 13: "K", 14: "A" }[card.rank] || card.rank);
+  const suit = card.rank === "BJ" || card.rank === "RJ" ? "★" : ({ S: "♠", H: "♥", D: "♦", C: "♣" }[card.suit] || "");
+  ghost.hidden = false;
+  ghost.className = `card drag-ghost${card.red ? " red" : ""}`;
+  ghost.innerHTML = `<span>${rank}</span><span class="suit">${suit}</span>`;
+  ghost.style.left = `${x}px`;
+  ghost.style.top = `${y}px`;
+}
+
+function hideGhost() {
+  const ghost = document.getElementById("drag-ghost");
+  ghost.hidden = true;
+}
+
+function cardUnderPointer(x, y, exceptId) {
+  const ghost = document.getElementById("drag-ghost");
+  ghost.style.visibility = "hidden";
+  const target = document.elementFromPoint(x, y)?.closest("#hand .card");
+  ghost.style.visibility = "";
+  if (!target || target.dataset.id === exceptId) return null;
+  return target;
 }
 
 function renderHand() {
@@ -338,25 +367,43 @@ function renderHand() {
     node.draggable = false;
     node.addEventListener("pointerdown", (event) => {
       if (event.button !== 0) return;
-      drag = { id: card.id, startX: event.clientX, startY: event.clientY, moved: false };
+      drag = { id: card.id, card, startX: event.clientX, startY: event.clientY, moved: false };
+      node.classList.add("held");
       node.setPointerCapture(event.pointerId);
     });
     node.addEventListener("pointermove", (event) => {
       if (!drag || drag.id !== card.id) return;
-      if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) > 8) {
+      if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) > 8) {
         drag.moved = true;
         node.classList.add("dragging");
       }
+      if (!drag.moved) return;
+      document.getElementById("hand").classList.add("reordering");
+      showGhost(card, event.clientX, event.clientY);
+      clearDropTargets();
+      const target = cardUnderPointer(event.clientX, event.clientY, card.id);
+      if (target) target.classList.add("drop-target");
+    });
+    node.addEventListener("pointercancel", () => {
+      if (!drag || drag.id !== card.id) return;
+      drag = null;
+      hideGhost();
+      clearDropTargets();
+      document.getElementById("hand").classList.remove("reordering");
+      node.classList.remove("held", "dragging");
     });
     node.addEventListener("pointerup", (event) => {
       if (!drag || drag.id !== card.id) return;
       const moved = drag.moved;
       const fromId = drag.id;
       drag = null;
-      node.classList.remove("dragging");
+      hideGhost();
+      clearDropTargets();
+      document.getElementById("hand").classList.remove("reordering");
+      node.classList.remove("held", "dragging");
       if (moved) {
-        const target = document.elementFromPoint(event.clientX, event.clientY)?.closest("#hand .card");
-        if (target?.dataset.id) moveCard(fromId, target.dataset.id);
+        const target = cardUnderPointer(event.clientX, event.clientY, fromId);
+        if (target?.dataset.id) swapCards(fromId, target.dataset.id);
         renderHand();
         updateActions();
         return;
