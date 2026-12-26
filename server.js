@@ -6,7 +6,7 @@ const http = require("http");
 const express = require("express");
 const { WebSocketServer } = require("ws");
 const engine = require("./game/engine");
-const { stepBot } = require("./game/bot");
+const { stepBot, tableContext } = require("./game/bot");
 const { suggestPlay } = require("./game/combos");
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -233,10 +233,11 @@ function handle(conn, meta, msg) {
       send(conn, { type: "error", message: "Hint is only available on your turn." });
       return;
     }
-    const leading = !room.trick?.current;
+    const ctx = tableContext(room, seat);
     const choice = suggestPlay(room.hands[seat], room.handLevel, room.trick?.current, {
+      ...ctx,
       partnerWinning: false,
-      leading,
+      allowSmartPass: false,
     });
     if (!choice) {
       send(conn, { type: "hint", cardIds: [], label: "Pass" });

@@ -33,12 +33,9 @@ describe("match engine", () => {
     const other = (turn + 1) % 4;
     const bad = engine.playCards(room, other, [room.hands[other][0].id]);
     assert.ok(bad.error);
-    const junk = engine.playCards(room, turn, [
-      room.hands[turn][0].id,
-      room.hands[turn][1].id,
-      room.hands[turn][2].id,
-    ]);
-    if (!analyze([room.hands[turn][0], room.hands[turn][1], room.hands[turn][2]], room.handLevel).length) {
+    const trio = room.hands[turn].slice(0, 3);
+    const junk = engine.playCards(room, turn, trio.map((c) => c.id));
+    if (!analyze(trio, room.handLevel).length) {
       assert.ok(junk.error);
     }
   });

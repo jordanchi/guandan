@@ -1,18 +1,56 @@
 "use strict";
 
-const { suggestPlay, lowestReturnCard } = require("./combos");
-const { partnerOf } = require("./cards");
+const { suggestPlay, chooseReturnCard } = require("./combos");
+const { partnerOf, teamOf, nextSeat } = require("./cards");
 
 function partnerIsWinning(room, seat) {
   if (!room.trick || !room.trick.current || room.trick.lastPlayer == null) return false;
   return room.trick.lastPlayer === partnerOf(seat);
 }
 
+function tableContext(room, seat) {
+  const partner = partnerOf(seat);
+  const myTeam = teamOf(seat);
+  const partnerCount = room.hands[partner]?.length ?? 0;
+  const partnerFinished = room.finishOrder.includes(partner);
+
+  const oppCounts = [];
+  for (let s = 0; s < 4; s++) {
+    if (teamOf(s) !== myTeam && room.hands[s].length > 0) {
+      oppCounts.push(room.hands[s].length);
+    }
+  }
+  const minOpponentCount = oppCounts.length ? Math.min(...oppCounts) : 27;
+
+  let next = nextSeat(seat);
+  let nextOpponentCount = 27;
+  for (let i = 0; i < 3; i++) {
+    if (teamOf(next) !== myTeam && room.hands[next].length > 0) {
+      nextOpponentCount = room.hands[next].length;
+      break;
+    }
+    next = nextSeat(next);
+  }
+
+  const lastPlayer = room.trick?.lastPlayer;
+  const lastPlayerCount = lastPlayer != null ? room.hands[lastPlayer]?.length ?? 27 : 27;
+
+  return {
+    partnerWinning: partnerIsWinning(room, seat),
+    leading: !room.trick?.current,
+    partnerCount,
+    partnerFinished,
+    lastPlayerCount,
+    minOpponentCount,
+    nextOpponentCount,
+  };
+}
+
 function stepBot(room, engine) {
   if (room.phase === "tributeReturn" && room.tribute) {
     const pending = room.tribute.pendingReturns.find((s) => room.seats[s]?.bot);
     if (pending == null) return false;
-    const card = lowestReturnCard(room.hands[pending], room.handLevel);
+    const card = chooseReturnCard(room.hands[pending], room.handLevel);
     if (!card) return false;
     engine.applyReturn(room, pending, card.id);
     return true;
@@ -22,13 +60,13 @@ function stepBot(room, engine) {
   if (!room.seats[seat]?.bot) return false;
   if (room.hands[seat].length === 0) return false;
 
-  const leading = !room.trick?.current;
+  const ctx = tableContext(room, seat);
   const choice = suggestPlay(room.hands[seat], room.handLevel, room.trick?.current, {
-    partnerWinning: partnerIsWinning(room, seat),
-    leading,
+    ...ctx,
+    allowSmartPass: true,
   });
   if (!choice) {
-    if (leading) engine.playCards(room, seat, [room.hands[seat][0].id]);
+    if (ctx.leading) engine.playCards(room, seat, [room.hands[seat][0].id]);
     else engine.passTurn(room, seat);
     return true;
   }
@@ -47,4 +85,4 @@ function actBots(room, engine) {
   }
 }
 
-module.exports = { actBots, stepBot };
+module.exports = { actBots, stepBot, tableContext };

@@ -15,7 +15,7 @@ const {
   chooseInterpretation,
   highestTributeCard,
   canReturnTribute,
-  lowestReturnCard,
+  chooseReturnCard,
   holdsBothRedJokers,
   tributeValue,
 } = require("./combos");
@@ -280,7 +280,7 @@ function setupTribute(room) {
   // Bots return immediately.
   for (const seat of [...room.tribute.pendingReturns]) {
     if (room.seats[seat]?.bot) {
-      const card = lowestReturnCard(room.hands[seat], room.handLevel);
+      const card = chooseReturnCard(room.hands[seat], room.handLevel);
       applyReturn(room, seat, card.id);
     }
   }

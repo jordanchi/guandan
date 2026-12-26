@@ -7,6 +7,7 @@ const {
   levelLabel,
   RANK_LABEL,
 } = require("./cards");
+const { choosePlay, chooseReturnCard: pickSmartReturn } = require("./ai");
 
 const STRAIGHT_WINDOWS = [];
 for (let low = 1; low <= 10; low++) {
@@ -492,30 +493,8 @@ function legalPlays(hand, level, current) {
   return plays;
 }
 
-function suggestPlay(hand, level, current, { partnerWinning = false, leading = false } = {}) {
-  if (partnerWinning && current && hand.length > 1) return null;
-  const plays = legalPlays(hand, level, leading ? null : current);
-  if (!plays.length) return null;
-  plays.sort((a, b) => {
-    const aFin = a.cards.length === hand.length ? 0 : 1;
-    const bFin = b.cards.length === hand.length ? 0 : 1;
-    if (aFin !== bFin) return aFin - bFin;
-    if (a.interpretation.bomb !== b.interpretation.bomb) {
-      return a.interpretation.bomb ? 1 : -1;
-    }
-    if (a.cards.length !== b.cards.length && leading) {
-      // Prefer dumping a modest combo, but keep bombs.
-    }
-    const as = a.interpretation.bomb
-      ? a.interpretation.bombPower
-      : a.interpretation.strength;
-    const bs = b.interpretation.bomb
-      ? b.interpretation.bombPower
-      : b.interpretation.strength;
-    if (as !== bs) return as - bs;
-    return a.cards.length - b.cards.length;
-  });
-  return plays[0];
+function suggestPlay(hand, level, current, options = {}) {
+  return choosePlay(hand, level, current, legalPlays, analyze, options);
 }
 
 function tributeValue(card, level) {
@@ -542,6 +521,10 @@ function lowestReturnCard(hand, level) {
   return pool[0] || null;
 }
 
+function chooseReturnCard(hand, level) {
+  return pickSmartReturn(hand, level, canReturnTribute);
+}
+
 function holdsBothRedJokers(hand) {
   return hand.filter((c) => c.rank === "RJ").length >= 2;
 }
@@ -557,6 +540,7 @@ module.exports = {
   highestTributeCard,
   canReturnTribute,
   lowestReturnCard,
+  chooseReturnCard,
   holdsBothRedJokers,
   tributeValue,
   generateCandidates,
