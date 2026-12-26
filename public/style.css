@@ -142,6 +142,8 @@ details { margin-top: 1.2rem; color: #d7cbb3; }
 }
 .card.red { color: var(--red); }
 .card.selected { transform: translateY(-12px); outline: 2px solid var(--gold); }
+.card.dragging { opacity: 0.55; outline: 2px dashed var(--gold); }
+.hand-hint { text-align: center; color: #d7cbb3; margin: 0.4rem 1rem 0; font-size: 0.9rem; }
 .card.small { width: 40px; height: 58px; font-size: 0.8rem; cursor: default; }
 .card .suit { font-size: 1.1rem; }
 .pass-chip {

@@ -11,7 +11,10 @@ const state = {
   transport: null,
   view: null,
   selected: new Set(),
+  handOrder: [],
+  handOrderKey: "",
 };
+let drag = null;
 
 localStorage.setItem("guandan-id", state.playerId);
 document.getElementById("name").value = state.name;
@@ -28,6 +31,7 @@ function onServerMessage(msg) {
     localStorage.setItem("guandan-id", msg.playerId);
   } else if (msg.type === "state") {
     state.view = msg.state;
+    localStorage.setItem("guandan-room", msg.state.code);
     state.selected.clear();
     render();
   } else if (msg.type === "hint") {
@@ -110,14 +114,23 @@ async function pollLoop() {
   }
 }
 
+function rejoinSavedRoom() {
+  const code = localStorage.getItem("guandan-room");
+  if (!code || !isConnected()) return;
+  send({ type: "join", code });
+}
+
 async function connect() {
   const wsOk = await connectWebSocket();
-  if (wsOk) return;
-  try {
-    await connectHttp();
-  } catch {
-    showError(lobbyError, "Could not connect to the table server.");
+  if (!wsOk) {
+    try {
+      await connectHttp();
+    } catch {
+      showError(lobbyError, "Could not connect to the table server.");
+      return;
+    }
   }
+  rejoinSavedRoom();
 }
 
 function currentName() {
@@ -274,19 +287,85 @@ function renderCenter(view) {
   });
 }
 
+function orderStorageKey(view) {
+  return `guandan-hand-order:${view.code}:${view.handNumber}:${state.playerId}`;
+}
+
+function syncHandOrder(view) {
+  const key = orderStorageKey(view);
+  if (state.handOrderKey !== key) {
+    state.handOrderKey = key;
+    try {
+      state.handOrder = JSON.parse(localStorage.getItem(key) || "[]");
+    } catch {
+      state.handOrder = [];
+    }
+    if (!Array.isArray(state.handOrder)) state.handOrder = [];
+  }
+  const present = new Set(view.hand.map((card) => card.id));
+  const kept = state.handOrder.filter((id) => present.has(id));
+  const keptSet = new Set(kept);
+  for (const card of view.hand) {
+    if (!keptSet.has(card.id)) kept.push(card.id);
+  }
+  state.handOrder = kept;
+  localStorage.setItem(key, JSON.stringify(kept));
+}
+
+function orderedHand(view) {
+  syncHandOrder(view);
+  const byId = new Map(view.hand.map((card) => [card.id, card]));
+  return state.handOrder.map((id) => byId.get(id)).filter(Boolean);
+}
+
+function moveCard(fromId, toId) {
+  if (!fromId || !toId || fromId === toId) return;
+  const order = state.handOrder.filter((id) => id !== fromId);
+  const at = order.indexOf(toId);
+  if (at < 0) return;
+  order.splice(at, 0, fromId);
+  state.handOrder = order;
+  if (state.handOrderKey) localStorage.setItem(state.handOrderKey, JSON.stringify(order));
+}
+
 function renderHand() {
   const hand = document.getElementById("hand");
   hand.innerHTML = "";
   const view = state.view;
   if (!view) return;
-  view.hand.forEach((card) => {
+  orderedHand(view).forEach((card) => {
     const node = cardNode(card, { selected: state.selected.has(card.id) });
-    node.onclick = () => {
+    node.draggable = false;
+    node.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      drag = { id: card.id, startX: event.clientX, startY: event.clientY, moved: false };
+      node.setPointerCapture(event.pointerId);
+    });
+    node.addEventListener("pointermove", (event) => {
+      if (!drag || drag.id !== card.id) return;
+      if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) > 8) {
+        drag.moved = true;
+        node.classList.add("dragging");
+      }
+    });
+    node.addEventListener("pointerup", (event) => {
+      if (!drag || drag.id !== card.id) return;
+      const moved = drag.moved;
+      const fromId = drag.id;
+      drag = null;
+      node.classList.remove("dragging");
+      if (moved) {
+        const target = document.elementFromPoint(event.clientX, event.clientY)?.closest("#hand .card");
+        if (target?.dataset.id) moveCard(fromId, target.dataset.id);
+        renderHand();
+        updateActions();
+        return;
+      }
       if (state.selected.has(card.id)) state.selected.delete(card.id);
       else state.selected.add(card.id);
       renderHand();
       updateActions();
-    };
+    });
     hand.appendChild(node);
   });
 }
@@ -302,7 +381,7 @@ function render() {
   document.getElementById("hand-level").textContent = view.handLevelLabel;
   for (let seat = 0; seat < 4; seat++) renderSeat(view, seat);
   renderCenter(view);
-  renderHand();
+  if (!drag?.moved) renderHand();
   updateActions();
 
   const myTurn = view.you != null && view.turn === view.you;
