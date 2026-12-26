@@ -50,4 +50,6 @@ npm test
 
 ## Multiplayer notes
 
-The Node server is the authority. Clients send seat, play, pass, and tribute-return actions. Each socket receives only that player's hand. Room state lives in memory and resets if the server restarts.
+The Node server is the authority. Clients send seat, play, pass, and tribute-return actions. Each player receives only their own hand. Room state lives in memory and resets if the server restarts.
+
+Clients use WebSockets when the host allows the upgrade. If the WebSocket handshake is refused, the browser falls back to HTTP messages and long polling, which is what the published app uses.

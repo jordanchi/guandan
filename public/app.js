@@ -7,6 +7,8 @@ const state = {
   playerId: localStorage.getItem("guandan-id") || crypto.randomUUID(),
   name: localStorage.getItem("guandan-name") || "",
   ws: null,
+  token: null,
+  transport: null,
   view: null,
   selected: new Set(),
 };
@@ -19,36 +21,103 @@ function showError(el, message) {
   el.textContent = message || "";
 }
 
-function connect() {
-  const proto = location.protocol === "https:" ? "wss" : "ws";
-  const ws = new WebSocket(`${proto}://${location.host}/ws`);
-  state.ws = ws;
-  ws.addEventListener("open", () => {
-    ws.send(JSON.stringify({ type: "hello", playerId: state.playerId, name: currentName() }));
+function onServerMessage(msg) {
+  if (msg.type === "hello") {
+    state.playerId = msg.playerId;
+    state.ready = true;
+    localStorage.setItem("guandan-id", msg.playerId);
+  } else if (msg.type === "state") {
+    state.view = msg.state;
+    state.selected.clear();
+    render();
+  } else if (msg.type === "hint") {
+    state.selected = new Set(msg.cardIds || []);
+    renderHand();
+    updateActions();
+    if (!msg.cardIds.length) showError(tableError, "No beating play. You can pass.");
+  } else if (msg.type === "error") {
+    const target = lobby.hidden ? tableError : lobbyError;
+    showError(target, msg.message);
+  }
+}
+
+function connectWebSocket() {
+  return new Promise((resolve) => {
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    let settled = false;
+    const ws = new WebSocket(`${proto}://${location.host}/ws`);
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try { ws.close(); } catch {}
+      resolve(false);
+    }, 1500);
+    ws.addEventListener("open", () => {
+      ws.send(JSON.stringify({ type: "hello", playerId: state.playerId, name: currentName() }));
+    });
+    ws.addEventListener("message", (event) => {
+      const msg = JSON.parse(event.data);
+      onServerMessage(msg);
+      if (!settled && msg.type === "hello") {
+        settled = true;
+        clearTimeout(timer);
+        state.ws = ws;
+        state.transport = "ws";
+        resolve(true);
+      }
+    });
+    ws.addEventListener("error", () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(false);
+    });
+    ws.addEventListener("close", () => {
+      if (state.transport === "ws") {
+        state.ready = false;
+        showError(lobby.hidden ? tableError : lobbyError, "Disconnected. Refresh to reconnect.");
+      }
+    });
   });
-  ws.addEventListener("message", (event) => {
-    const msg = JSON.parse(event.data);
-    if (msg.type === "hello") {
-      state.playerId = msg.playerId;
-      state.ready = true;
-      localStorage.setItem("guandan-id", msg.playerId);
-    } else if (msg.type === "state") {
-      state.view = msg.state;
-      state.selected.clear();
-      render();
-    } else if (msg.type === "hint") {
-      state.selected = new Set(msg.cardIds || []);
-      renderHand();
-      updateActions();
-      if (!msg.cardIds.length) showError(tableError, "No beating play. You can pass.");
-    } else if (msg.type === "error") {
-      const target = lobby.hidden ? tableError : lobbyError;
-      showError(target, msg.message);
+}
+
+async function connectHttp() {
+  const res = await fetch("/api/connect", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ playerId: state.playerId, name: currentName() }),
+  });
+  if (!res.ok) throw new Error("connect failed");
+  const data = await res.json();
+  state.token = data.token;
+  state.transport = "http";
+  (data.messages || []).forEach(onServerMessage);
+  pollLoop();
+}
+
+async function pollLoop() {
+  while (state.transport === "http" && state.token) {
+    try {
+      const res = await fetch(`/api/poll?token=${encodeURIComponent(state.token)}`);
+      if (!res.ok) throw new Error("poll failed");
+      const data = await res.json();
+      (data.messages || []).forEach(onServerMessage);
+    } catch {
+      state.ready = false;
+      showError(lobby.hidden ? tableError : lobbyError, "Disconnected. Refresh to reconnect.");
+      return;
     }
-  });
-  ws.addEventListener("close", () => {
-    showError(lobby.hidden ? tableError : lobbyError, "Disconnected. Refresh to reconnect.");
-  });
+  }
+}
+
+async function connect() {
+  const wsOk = await connectWebSocket();
+  if (wsOk) return;
+  try {
+    await connectHttp();
+  } catch {
+    showError(lobbyError, "Could not connect to the table server.");
+  }
 }
 
 function currentName() {
@@ -61,11 +130,22 @@ function currentName() {
 function send(payload) {
   showError(tableError, "");
   showError(lobbyError, "");
-  if (!state.ws || state.ws.readyState !== 1) {
-    showError(lobbyError, "Not connected yet.");
+  if (state.transport === "ws" && state.ws && state.ws.readyState === 1) {
+    state.ws.send(JSON.stringify(payload));
     return;
   }
-  state.ws.send(JSON.stringify(payload));
+  if (state.transport === "http" && state.token) {
+    fetch("/api/message", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: state.token, message: payload }),
+    })
+      .then((res) => res.json())
+      .then((data) => (data.messages || []).forEach(onServerMessage))
+      .catch(() => showError(lobby.hidden ? tableError : lobbyError, "Could not reach the table server."));
+    return;
+  }
+  showError(lobbyError, "Not connected yet.");
 }
 
 function whenReady(fn) {
