@@ -121,17 +121,31 @@ describe("http table transport", () => {
     assert.equal(bobState.hand.length, 27);
     assert.ok(bobState.turn === 0 || bobState.turn === 1, "turn should reach a human seat");
 
-    // Have whoever's turn it is ask for a hint and play or pass — simulating a stale token!
+    // Unrecognized tokens are rejected with 401 (no cross-session spoofing)
+    const rejected = await post("/api/message", {
+      token: "invalid-token",
+      message: { type: "hint" },
+    });
+    assert.equal(rejected.status, 401);
+
+    // Have whoever's turn it is reconnect with a fresh session if needed, ask for a hint, and play/pass
     const actorIsAda = bobState.turn === 0;
     const actorId = actorIsAda ? "p-ada-2" : "p-bob-2";
     const actorName = actorIsAda ? "Ada" : "Bob";
-    const staleToken = "stale-token-from-another-instance";
-
-    const hint = await post("/api/message", {
-      token: staleToken,
+    const reconnected = await post("/api/connect", {
       playerId: actorId,
       name: actorName,
-      roomCode,
+    });
+    assert.equal(reconnected.status, 200);
+    const freshToken = reconnected.body.token;
+    const rejoined = await post("/api/message", {
+      token: freshToken,
+      message: { type: "join", code: roomCode, name: actorName },
+    });
+    assert.equal(rejoined.status, 200);
+
+    const hint = await post("/api/message", {
+      token: freshToken,
       message: { type: "hint" },
     });
     assert.equal(hint.status, 200);
@@ -143,10 +157,7 @@ describe("http table transport", () => {
       : { type: "pass" };
 
     const played = await post("/api/message", {
-      token: staleToken,
-      playerId: actorId,
-      name: actorName,
-      roomCode,
+      token: freshToken,
       message: action,
     });
     assert.equal(played.status, 200);
@@ -154,16 +165,11 @@ describe("http table transport", () => {
     assert.ok(playedState, "First human turn should succeed without disconnecting");
 
     // Verify the OTHER player polls and receives the updated state without any disconnect
-    const otherId = actorIsAda ? "p-bob-2" : "p-ada-2";
-    const otherName = actorIsAda ? "Bob" : "Ada";
     const otherToken = actorIsAda ? bobConn.body.token : adaConn.body.token;
     const otherSince = actorIsAda ? bobVersion : adaVersion;
 
     const otherPoll = await poll({
       token: otherToken,
-      playerId: otherId,
-      name: otherName,
-      roomCode,
       since: String(otherSince),
     });
     assert.equal(otherPoll.status, 200);

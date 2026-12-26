@@ -245,14 +245,14 @@ async function runPollOnce() {
     if (!state.token) await connectHttp();
     const params = new URLSearchParams({
       token: state.token || "",
-      playerId: state.playerId,
-      name: currentName(),
-      roomCode: activeCode,
       since: String(state.roomVersion || 0),
     });
     const res = await fetch(`/api/poll?${params.toString()}`, { cache: "no-store" });
     if (res.status === 401) {
       await connectHttp();
+      if (state.roomCode) {
+        await postHttpMessage({ type: "join", code: state.roomCode, name: currentName() }, false);
+      }
       state.pollFailures = 0;
       schedulePoll(250);
       return;
@@ -311,14 +311,14 @@ async function postHttpMessage(payload, allowRetry = true) {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       token: state.token,
-      playerId: state.playerId,
-      name: currentName(),
-      roomCode: state.roomCode || undefined,
       message: payload,
     }),
   });
   if (res.status === 401 && allowRetry) {
     await connectHttp();
+    if (state.roomCode && payload.type !== "create" && payload.type !== "join") {
+      await postHttpMessage({ type: "join", code: state.roomCode, name: currentName() }, false);
+    }
     return postHttpMessage(payload, false);
   }
   if (!res.ok) throw new Error(`message ${res.status}`);

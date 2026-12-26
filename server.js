@@ -144,41 +144,25 @@ async function upsertSession(token, meta) {
   );
 }
 
-async function loadSession(token, fallback) {
+async function loadSession(token) {
   const cleanToken = String(token || "").trim();
-  if (cleanToken) {
-    const rows = await sql(
-      `update guandan_sessions
-         set last_seen = now()
-       where token = $1
-       returning token, player_id, name, room_code`,
-      [cleanToken]
-    );
-    if (rows[0]) {
-      return {
-        token: rows[0].token,
-        meta: {
-          playerId: rows[0].player_id,
-          name: rows[0].name,
-          roomCode: rows[0].room_code || null,
-        },
-      };
-    }
-  }
-
-  // Self-heal HTTP session if a valid playerId was provided alongside a stale token
-  if (fallback && fallback.playerId) {
-    const recoveredToken = cleanToken || crypto.randomBytes(24).toString("hex");
-    const meta = {
-      playerId: cleanPlayerId(fallback.playerId),
-      name: cleanName(fallback.name),
-      roomCode: cleanCode(fallback.roomCode) || null,
-    };
-    await upsertSession(recoveredToken, meta);
-    return { token: recoveredToken, meta };
-  }
-
-  return null;
+  if (!cleanToken) return null;
+  const rows = await sql(
+    `update guandan_sessions
+       set last_seen = now()
+     where token = $1
+     returning token, player_id, name, room_code`,
+    [cleanToken]
+  );
+  if (!rows[0]) return null;
+  return {
+    token: rows[0].token,
+    meta: {
+      playerId: rows[0].player_id,
+      name: rows[0].name,
+      roomCode: rows[0].room_code || null,
+    },
+  };
 }
 
 async function createPersistedRoom(meta) {
@@ -525,7 +509,7 @@ app.post("/api/connect", async (req, res) => {
     const meta = {
       playerId: cleanPlayerId(req.body?.playerId),
       name: cleanName(req.body?.name),
-      roomCode: cleanCode(req.body?.roomCode) || null,
+      roomCode: null,
     };
     await upsertSession(token, meta);
     res.json({
@@ -540,11 +524,7 @@ app.post("/api/connect", async (req, res) => {
 
 app.post("/api/message", async (req, res) => {
   try {
-    const session = await loadSession(req.body?.token, {
-      playerId: req.body?.playerId,
-      name: req.body?.name,
-      roomCode: req.body?.roomCode,
-    });
+    const session = await loadSession(req.body?.token);
     if (!session) {
       res.status(401).json({ error: "Unknown session." });
       return;
@@ -560,27 +540,18 @@ app.post("/api/message", async (req, res) => {
 
 app.get("/api/poll", async (req, res) => {
   try {
-    const session = await loadSession(req.query.token, {
-      playerId: req.query.playerId,
-      name: req.query.name,
-      roomCode: req.query.roomCode,
-    });
+    const session = await loadSession(req.query.token);
     if (!session) {
       res.status(401).json({ error: "Unknown session." });
       return;
     }
 
-    const roomCode = cleanCode(req.query.roomCode) || session.meta.roomCode;
+    const roomCode = session.meta.roomCode;
     const since = Math.max(0, Number.parseInt(String(req.query.since || "0"), 10) || 0);
 
     if (!roomCode) {
       res.json({ version: 0, messages: [] });
       return;
-    }
-
-    if (roomCode !== session.meta.roomCode) {
-      session.meta.roomCode = roomCode;
-      await upsertSession(session.token, session.meta);
     }
 
     const current = await maybeAdvanceBot(roomCode);
@@ -591,6 +562,13 @@ app.get("/api/poll", async (req, res) => {
         version: 0,
         messages: since > 0 ? [{ type: "ended", message: "The table is no longer open." }] : [],
       });
+      return;
+    }
+
+    if (engine.findPlayerSeat(current.room, session.meta.playerId) === -1) {
+      session.meta.roomCode = null;
+      await upsertSession(session.token, session.meta);
+      res.json({ version: 0, messages: [] });
       return;
     }
 
