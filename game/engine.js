@@ -48,9 +48,22 @@ function createRoom(code) {
   };
 }
 
-function pushLog(room, text) {
-  room.log.push({ t: Date.now(), text });
+function pushLog(room, text, key = null, params = null) {
+  const entry = { t: Date.now(), text };
+  if (key) {
+    entry.key = key;
+    if (params) entry.params = params;
+  }
+  room.log.push(entry);
   if (room.log.length > 40) room.log.shift();
+}
+
+function teamSeats(team) {
+  return team === 1 ? [1, 3] : [0, 2];
+}
+
+function teamLabel(team) {
+  return team === 1 ? "Team 2" : "Team 1";
 }
 
 function occupiedSeats(room) {
@@ -67,20 +80,37 @@ function findPlayerSeat(room, playerId) {
   return room.seats.findIndex((s) => s && s.id === playerId);
 }
 
-function sit(room, player, seat) {
+function sit(room, player, seat, team = null) {
   if (room.phase === "ended") {
     return { error: "That table has ended." };
-  }
-  if (room.phase !== "lobby" && room.phase !== "handOver" && room.phase !== "matchOver") {
-    if (findPlayerSeat(room, player.id) === -1) {
-      return { error: "That table is already playing." };
-    }
   }
   const existing = findPlayerSeat(room, player.id);
   if (existing !== -1) {
     room.seats[existing].connected = true;
     room.seats[existing].name = player.name;
+    if (
+      (team === 0 || team === 1) &&
+      teamOf(existing) !== team &&
+      (room.phase === "lobby" || room.phase === "handOver" || room.phase === "matchOver")
+    ) {
+      const moved = switchTeam(room, player.id, team);
+      if (moved.error) return moved;
+      return { seat: moved.seat };
+    }
     return { seat: existing };
+  }
+  if (room.phase !== "lobby" && room.phase !== "handOver" && room.phase !== "matchOver") {
+    return { error: "That table is already playing." };
+  }
+  if (seat == null && (team === 0 || team === 1)) {
+    const candidates = teamSeats(team);
+    seat = candidates.find((s) => !room.seats[s]);
+    if (seat == null) {
+      seat = candidates.find((s) => room.seats[s] && room.seats[s].bot);
+    }
+    if (seat == null) {
+      return { error: `${teamLabel(team)} is full.` };
+    }
   }
   if (seat == null) {
     seat = room.seats.findIndex((s) => !s);
@@ -96,8 +126,47 @@ function sit(room, player, seat) {
     connected: true,
   };
   if (!room.hostId) room.hostId = player.id;
-  pushLog(room, `${player.name} sat at seat ${seat + 1}.`);
+  const joinedTeam = teamOf(seat);
+  pushLog(room, `${player.name} joined ${teamLabel(joinedTeam)}.`, "joinedTeam", {
+    name: player.name,
+    team: joinedTeam,
+  });
   return { seat };
+}
+
+function switchTeam(room, playerId, targetTeam) {
+  if (room.phase === "ended") {
+    return { error: "That table has ended." };
+  }
+  if (room.phase !== "lobby" && room.phase !== "handOver" && room.phase !== "matchOver") {
+    return { error: "You can only switch teams before a hand starts." };
+  }
+  if (targetTeam !== 0 && targetTeam !== 1) {
+    return { error: "Pick Team 1 or Team 2." };
+  }
+  const currentSeat = findPlayerSeat(room, playerId);
+  if (currentSeat === -1) {
+    return { error: "You are not seated at this table." };
+  }
+  if (teamOf(currentSeat) === targetTeam) {
+    return { ok: true, seat: currentSeat, unchanged: true };
+  }
+  const candidates = teamSeats(targetTeam);
+  let targetSeat = candidates.find((s) => !room.seats[s]);
+  if (targetSeat == null) {
+    targetSeat = candidates.find((s) => room.seats[s] && room.seats[s].bot);
+  }
+  if (targetSeat == null) {
+    return { error: `${teamLabel(targetTeam)} is full.` };
+  }
+  const displaced = room.seats[targetSeat];
+  room.seats[targetSeat] = room.seats[currentSeat];
+  room.seats[currentSeat] = room.phase === "lobby" ? null : displaced || null;
+  pushLog(room, `${room.seats[targetSeat].name} switched to ${teamLabel(targetTeam)}.`, "switchedTeam", {
+    name: room.seats[targetSeat].name,
+    team: targetTeam,
+  });
+  return { ok: true, seat: targetSeat };
 }
 
 function leave(room, playerId) {
@@ -106,10 +175,10 @@ function leave(room, playerId) {
   const name = room.seats[seat].name;
   if (room.phase === "lobby" || room.phase === "handOver" || room.phase === "matchOver") {
     room.seats[seat] = null;
-    pushLog(room, `${name} left the table.`);
+    pushLog(room, `${name} left the table.`, "leftTable", { name });
   } else {
     room.seats[seat].connected = false;
-    pushLog(room, `${name} disconnected.`);
+    pushLog(room, `${name} disconnected.`, "disconnected", { name });
   }
   if (room.hostId === playerId) {
     const nextHost = room.seats.find((s) => s && !s.bot);
@@ -118,7 +187,7 @@ function leave(room, playerId) {
 }
 
 function fillBots(room) {
-  const botNames = ["Bot South", "Bot East", "Bot North", "Bot West"];
+  const botNames = ["Bot 1", "Bot 2", "Bot 3", "Bot 4"];
   for (let i = 0; i < 4; i++) {
     if (!room.seats[i]) {
       room.seats[i] = {
@@ -145,7 +214,7 @@ function startMatch(room, playerId, { fillEmpty = true } = {}) {
   room.handNumber = 0;
   room.winnerTeam = null;
   room.lastResult = null;
-  pushLog(room, "Match started. Both teams begin at level 2.");
+  pushLog(room, "Match started. Both teams begin at level 2.", "matchStarted");
   startHand(room, { firstHand: true });
   return { ok: true };
 }
@@ -162,7 +231,9 @@ function startHand(room, { firstHand = false } = {}) {
   }
   pushLog(
     room,
-    `Hand ${room.handNumber} dealt. Level cards are ${levelLabel(room.handLevel)}s.`
+    `Hand ${room.handNumber} dealt. Level cards are ${levelLabel(room.handLevel)}s.`,
+    "handDealt",
+    { handNumber: room.handNumber, level: levelLabel(room.handLevel) }
   );
 
   if (firstHand || room.handNumber === 1 || !room.lastResult) {
@@ -170,7 +241,9 @@ function startHand(room, { firstHand = false } = {}) {
     room.turn = room.leader;
     room.phase = "playing";
     beginTrick(room, room.leader);
-    pushLog(room, `${seatName(room, room.leader)} leads the first trick.`);
+    pushLog(room, `${seatName(room, room.leader)} leads the first trick.`, "leadsFirstTrick", {
+      name: seatName(room, room.leader),
+    });
     return;
   }
 
@@ -216,7 +289,9 @@ function setupTribute(room) {
     beginTrick(room, banker);
     pushLog(
       room,
-      `Tribute resisted: a dweller held both red jokers. ${seatName(room, banker)} leads.`
+      `Tribute resisted: a dweller held both red jokers. ${seatName(room, banker)} leads.`,
+      "tributeResisted",
+      { name: seatName(room, banker) }
     );
     return;
   }
@@ -264,7 +339,9 @@ function setupTribute(room) {
     room.hands[ex.from] = sortHand(room.hands[ex.from], room.handLevel);
     pushLog(
       room,
-      `${seatName(room, ex.from)} paid tribute ${cardLabel(ex.card)} to ${seatName(room, ex.to)}.`
+      `${seatName(room, ex.from)} paid tribute ${cardLabel(ex.card)} to ${seatName(room, ex.to)}.`,
+      "paidTribute",
+      { from: seatName(room, ex.from), card: cardLabel(ex.card), to: seatName(room, ex.to) }
     );
   }
 
@@ -319,13 +396,17 @@ function applyReturn(room, seat, cardId) {
   room.tribute.pendingReturns = room.tribute.pendingReturns.filter((s) => s !== seat);
   pushLog(
     room,
-    `${seatName(room, seat)} returned a card to ${seatName(room, exchange.from)}.`
+    `${seatName(room, seat)} returned a card to ${seatName(room, exchange.from)}.`,
+    "returnedTribute",
+    { from: seatName(room, seat), to: seatName(room, exchange.from) }
   );
   if (room.tribute.pendingReturns.length === 0) {
     const leader = room.tribute.exchanges[0].from;
     room.phase = "playing";
     beginTrick(room, leader);
-    pushLog(room, `${seatName(room, leader)} leads after tribute.`);
+    pushLog(room, `${seatName(room, leader)} leads after tribute.`, "leadsAfterTribute", {
+      name: seatName(room, leader),
+    });
   } else {
     room.turn = room.tribute.pendingReturns[0];
   }
@@ -372,13 +453,24 @@ function playCards(room, seat, cardIds) {
   room.trick.current = interpretation;
   room.trick.lastPlayer = seat;
   room.passesInRow = 0;
-  pushLog(room, `${seatName(room, seat)} played ${interpretation.label}.`);
+  pushLog(room, `${seatName(room, seat)} played ${interpretation.label}.`, "played", {
+    name: seatName(room, seat),
+    combo: {
+      type: interpretation.type,
+      strength: interpretation.strength,
+      size: interpretation.size,
+      level: room.handLevel,
+      label: interpretation.label,
+    },
+  });
 
   if (room.hands[seat].length === 0) {
     room.finishOrder.push(seat);
     pushLog(
       room,
-      `${seatName(room, seat)} finished ${placeName(room.finishOrder.length)}.`
+      `${seatName(room, seat)} finished ${placeName(room.finishOrder.length)}.`,
+      "finished",
+      { name: seatName(room, seat), place: room.finishOrder.length }
     );
     if (handShouldEnd(room)) {
       endHand(room);
@@ -396,7 +488,7 @@ function passTurn(room, seat) {
   if (!room.trick.current) return { error: "You cannot pass when leading a trick." };
   room.trick.plays[seat] = { type: "pass" };
   room.passesInRow += 1;
-  pushLog(room, `${seatName(room, seat)} passed.`);
+  pushLog(room, `${seatName(room, seat)} passed.`, "passed", { name: seatName(room, seat) });
   advanceAfterAction(room, seat);
   return { ok: true };
 }
@@ -451,7 +543,12 @@ function endTrick(room) {
     const partner = partnerOf(leader);
     if (room.hands[partner].length > 0) {
       leader = partner;
-      pushLog(room, `${seatName(room, leader)} takes the lead for their partner.`);
+      pushLog(
+        room,
+        `${seatName(room, leader)} takes the lead for their partner.`,
+        "takesLeadPartner",
+        { name: seatName(room, leader) }
+      );
     } else {
       leader = nextActive(room, leader);
     }
@@ -461,7 +558,9 @@ function endTrick(room) {
     return;
   }
   beginTrick(room, leader);
-  pushLog(room, `${seatName(room, leader)} leads the next trick.`);
+  pushLog(room, `${seatName(room, leader)} leads the next trick.`, "leadsNextTrick", {
+    name: seatName(room, leader),
+  });
 }
 
 function endHand(room) {
@@ -512,15 +611,22 @@ function endHand(room) {
   room.handLevel = room.levels[winnerTeam];
   room.phase = matchWon ? "matchOver" : "handOver";
   room.trick = room.trick || { plays: [null, null, null, null], current: null };
-  const teamName = winnerTeam === 0 ? "North-South" : "East-West";
+  const teamName = teamLabel(winnerTeam);
   if (matchWon) {
-    pushLog(room, `${teamName} wins the match.`);
+    pushLog(room, `${teamName} wins the match.`, "teamWonMatch", { team: winnerTeam });
   } else if (room.lastResult.stayedOnAce) {
-    pushLog(room, `${teamName} finished first but stays on Ace because their partner was last.`);
+    pushLog(
+      room,
+      `${teamName} finished first but stays on Ace because their partner was last.`,
+      "stayedOnAce",
+      { team: winnerTeam }
+    );
   } else {
     pushLog(
       room,
-      `${teamName} wins the hand and rises ${gain} to ${levelLabel(room.levels[winnerTeam])}.`
+      `${teamName} wins the hand and rises ${gain} to ${levelLabel(room.levels[winnerTeam])}.`,
+      "teamWonHand",
+      { team: winnerTeam, gain, level: levelLabel(room.levels[winnerTeam]) }
     );
   }
 }
@@ -540,7 +646,7 @@ function endGame(room, playerId) {
     return { error: "Only the host can end the game." };
   }
   room.phase = "ended";
-  pushLog(room, "The host ended the game.");
+  pushLog(room, "The host ended the game.", "hostEnded");
   return { ok: true };
 }
 
@@ -596,6 +702,7 @@ function viewFor(room, playerId) {
                 type: room.trick.current.type,
                 label: room.trick.current.label,
                 strength: room.trick.current.strength,
+                size: room.trick.current.size,
               }
             : null,
           plays: room.trick.plays,
@@ -609,6 +716,7 @@ function viewFor(room, playerId) {
 module.exports = {
   createRoom,
   sit,
+  switchTeam,
   leave,
   fillBots,
   startMatch,

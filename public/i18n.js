@@ -1,0 +1,772 @@
+"use strict";
+
+const LANGUAGES = [
+  { code: "en", label: "English" },
+  { code: "zh-CN", label: "简体中文" },
+  { code: "fr", label: "Français" },
+  { code: "de", label: "Deutsch" },
+  { code: "es", label: "Español" },
+];
+
+const RANK_LABELS = {
+  1: "A",
+  2: "2",
+  3: "3",
+  4: "4",
+  5: "5",
+  6: "6",
+  7: "7",
+  8: "8",
+  9: "9",
+  10: "10",
+  11: "J",
+  12: "Q",
+  13: "K",
+  14: "A",
+};
+
+const DICT = {
+  en: {
+    brand: "Guandan",
+    pageTitle: "Guandan",
+    languageLabel: "Language",
+    eyebrow: "Four players · two teams",
+    lede: "Pick a team, sit across from your partner, shed all 27 cards, and climb from 2 to Ace.",
+    yourName: "Your name",
+    namePlaceholder: "Player",
+    chooseTeam: "Choose your team",
+    team1: "Team 1",
+    team2: "Team 2",
+    createTable: "Create table",
+    codePlaceholder: "CODE",
+    joinTable: "Join table",
+    rulesSummary: "How a hand works",
+    rulesBody:
+      "Play counterclockwise. Follow with the same combination and a higher rank, or throw a bomb. Three passes end the trick. Hearts of the current level are wild. Teammates sit opposite.",
+    levelLabel: "Level",
+    endGame: "End game",
+    nowPrefix: "Now",
+    phaseLobby: "lobby",
+    phasePlaying: "playing",
+    phaseTributeReturn: "tribute",
+    phaseHandOver: "hand over",
+    phaseMatchOver: "match over",
+    waitingLobbyCenter: "Choose your team below. Empty seats become bots when the host starts.",
+    tributeCenter: "Tribute: return a card of 10 or lower.",
+    leadCenter: "Lead any legal combination.",
+    handOverCenter: "Hand over",
+    matchOverCenter: "Match over",
+    emptySeat: "Empty seat",
+    botTag: "(bot)",
+    partnerTag: "partner",
+    awayTag: "away",
+    cardsCount: "{count} cards",
+    place1: "1st",
+    place2: "2nd",
+    place3: "3rd",
+    place4: "4th",
+    yourTeamBadge: "Your team",
+    teamFullBadge: "Full",
+    joinTeamBtn: "Join {team}",
+    emptySlot: "Open seat",
+    passChip: "Pass",
+    hintBtn: "Hint",
+    passBtn: "Pass",
+    playBtn: "Play",
+    returnCardBtn: "Return card",
+    startMatchBtn: "Start match",
+    nextHandBtn: "Next hand",
+    statusLobby: "Waiting in the lobby. Players can pick Team 1 or Team 2 before the host starts.",
+    statusTributeReturn: "Select one card to return for tribute.",
+    statusYourTurn: "Your turn.",
+    statusOtherTurn: "{name} to play.",
+    statusHandOver: "Hand over. {name} finished first. Winners climbed {gain}.",
+    statusHandOverSimple: "Hand over.",
+    statusMatchWon: "Your team won the match.",
+    statusMatchLost: "The other team won the match.",
+    noBeatingPlay: "No beating play. You can pass.",
+    connecting: "Connecting…",
+    reconnecting: "Reconnecting…",
+    connectionHiccup: "Connection hiccup — reconnecting…",
+    cannotConnect: "Could not connect to the table server.",
+    cannotReach: "Could not reach the table server. Please try again.",
+    hostEndedNotice: "The host ended the game.",
+    tableClosedNotice: "The table is no longer open.",
+    blackJoker: "Black Joker",
+    redJoker: "Red Joker",
+    comboSingle: "Single {rank}",
+    comboPair: "Pair of {rank}s",
+    comboTriple: "Triple {rank}s",
+    comboFullHouse: "Full house {rank}s",
+    comboStraight: "Straight to {rank}",
+    comboTube: "Tube to {rank}",
+    comboPlate: "Plate to {rank}",
+    comboBomb: "{size}-card bomb of {rank}s",
+    comboStraightFlush: "Straight flush to {rank}",
+    comboJokerBomb: "Joker bomb",
+    logJoinedTeam: "{name} joined {team}.",
+    logSwitchedTeam: "{name} switched to {team}.",
+    logLeftTable: "{name} left the table.",
+    logDisconnected: "{name} disconnected.",
+    logMatchStarted: "Match started. Both teams begin at level 2.",
+    logHandDealt: "Hand {handNumber} dealt. Level cards are {level}s.",
+    logLeadsFirstTrick: "{name} leads the first trick.",
+    logTributeResisted: "Tribute resisted: a dweller held both red jokers. {name} leads.",
+    logPaidTribute: "{from} paid tribute {card} to {to}.",
+    logReturnedTribute: "{from} returned a card to {to}.",
+    logLeadsAfterTribute: "{name} leads after tribute.",
+    logPlayed: "{name} played {combo}.",
+    logFinished: "{name} finished {place}.",
+    logPassed: "{name} passed.",
+    logTakesLeadPartner: "{name} takes the lead for their partner.",
+    logLeadsNextTrick: "{name} leads the next trick.",
+    logTeamWonMatch: "{team} wins the match.",
+    logStayedOnAce: "{team} finished first but stays on Ace because their partner was last.",
+    logTeamWonHand: "{team} wins the hand and rises {gain} to {level}.",
+    logHostEnded: "The host ended the game.",
+    errors: {},
+  },
+
+  "zh-CN": {
+    brand: "掼蛋",
+    pageTitle: "掼蛋",
+    languageLabel: "语言",
+    eyebrow: "四人两队 · 经典掼蛋",
+    lede: "选择队伍，与队友对坐，率先出完27张牌，从打2一路升级到过A。",
+    yourName: "你的昵称",
+    namePlaceholder: "玩家",
+    chooseTeam: "选择队伍",
+    team1: "一队",
+    team2: "二队",
+    createTable: "创建房间",
+    codePlaceholder: "房间码",
+    joinTable: "加入房间",
+    rulesSummary: "规则简介",
+    rulesBody:
+      "逆时针出牌。须跟同牌型且更大的牌，或出炸弹压制；连续三家不出则赢得牌权。当前级牌的红桃为逢人配（百搭）。同队队友对坐。",
+    levelLabel: "打级",
+    endGame: "结束游戏",
+    nowPrefix: "当前",
+    phaseLobby: "等待中",
+    phasePlaying: "出牌中",
+    phaseTributeReturn: "还贡中",
+    phaseHandOver: "本局结束",
+    phaseMatchOver: "整场结束",
+    waitingLobbyCenter: "在下方选择队伍，房主开局后空位将由机器人补齐。",
+    tributeCenter: "还贡：请选择一张不大于10的非级牌。",
+    leadCenter: "轮到领出，可出任意合法牌型。",
+    handOverCenter: "本局结束",
+    matchOverCenter: "比赛结束",
+    emptySeat: "空位",
+    botTag: "(机器人)",
+    partnerTag: "队友",
+    awayTag: "离线",
+    cardsCount: "剩 {count} 张",
+    place1: "头游",
+    place2: "二游",
+    place3: "三游",
+    place4: "末游",
+    yourTeamBadge: "你的队伍",
+    teamFullBadge: "已满",
+    joinTeamBtn: "加入{team}",
+    emptySlot: "空位",
+    passChip: "不出",
+    hintBtn: "提示",
+    passBtn: "不出",
+    playBtn: "出牌",
+    returnCardBtn: "还贡",
+    startMatchBtn: "开始对局",
+    nextHandBtn: "下一局",
+    statusLobby: "大厅等待中。开局前玩家可自由选择一队或二队。",
+    statusTributeReturn: "请选择一张牌还贡。",
+    statusYourTurn: "轮到你出牌。",
+    statusOtherTurn: "等待 {name} 出牌。",
+    statusHandOver: "本局结束，{name} 获得头游，胜方升 {gain} 级。",
+    statusHandOverSimple: "本局结束。",
+    statusMatchWon: "你的队伍赢得了整场比赛！",
+    statusMatchLost: "对方队伍赢得了整场比赛。",
+    noBeatingPlay: "没有能管上的牌，可以选择不出。",
+    connecting: "正在连接…",
+    reconnecting: "正在重连…",
+    connectionHiccup: "网络波动，正在重连…",
+    cannotConnect: "无法连接到服务器。",
+    cannotReach: "暂时无法联系服务器，请重试。",
+    hostEndedNotice: "房主结束了游戏。",
+    tableClosedNotice: "该房间已关闭。",
+    blackJoker: "小王",
+    redJoker: "大王",
+    comboSingle: "单张 {rank}",
+    comboPair: "对子 {rank}",
+    comboTriple: "三张 {rank}",
+    comboFullHouse: "三带二 {rank}",
+    comboStraight: "顺子至 {rank}",
+    comboTube: "连对至 {rank}",
+    comboPlate: "钢板至 {rank}",
+    comboBomb: "{size}张炸弹 {rank}",
+    comboStraightFlush: "同花顺至 {rank}",
+    comboJokerBomb: "四大天王",
+    logJoinedTeam: "{name} 加入了{team}。",
+    logSwitchedTeam: "{name} 切换到了{team}。",
+    logLeftTable: "{name} 离开了房间。",
+    logDisconnected: "{name} 暂时断线。",
+    logMatchStarted: "比赛开始，双方均从打2起步。",
+    logHandDealt: "第 {handNumber} 局发牌完成，当前级牌为 {level}。",
+    logLeadsFirstTrick: "{name} 率先领出。",
+    logTributeResisted: "抗贡成功：进贡方手握双大王，由 {name} 领出。",
+    logPaidTribute: "{from} 向 {to} 进贡了 {card}。",
+    logReturnedTribute: "{from} 向 {to} 还贡了一张牌。",
+    logLeadsAfterTribute: "进还贡完成，{name} 领出。",
+    logPlayed: "{name} 打出了 {combo}。",
+    logFinished: "{name} 出完手牌，获得{place}。",
+    logPassed: "{name} 不出。",
+    logTakesLeadPartner: "{name} 接风领出。",
+    logLeadsNextTrick: "{name} 赢得牌权，领出下一轮。",
+    logTeamWonMatch: "{team} 赢得了整场比赛！",
+    logStayedOnAce: "{team} 获得头游但队友末游，留守打A。",
+    logTeamWonHand: "{team} 赢下本局，升 {gain} 级至打 {level}。",
+    logHostEnded: "房主结束了游戏。",
+    errors: {
+      "Enter a table code.": "请输入房间码。",
+      "No table with that code.": "未找到该房间码对应的牌桌。",
+      "That table has ended.": "该房间已结束。",
+      "That table is already playing.": "该房间已经开始对局。",
+      "Team 1 is full.": "一队人数已满。",
+      "Team 2 is full.": "二队人数已满。",
+      "No empty seat.": "房间已满。",
+      "That seat is taken.": "该座位已被占用。",
+      "You can only switch teams before a hand starts.": "只能在开局前切换队伍。",
+      "Pick Team 1 or Team 2.": "请选择一队或二队。",
+      "Only the host can start the match.": "只有房主可以开始对局。",
+      "Only the host can deal the next hand.": "只有房主可以开始下一局。",
+      "Only the host can end the game.": "只有房主可以结束游戏。",
+      "It is not your turn.": "现在不是你的回合。",
+      "Select cards to play.": "请先选择要出的牌。",
+      "Those cards are not a legal combination.": "所选牌不构成合法牌型。",
+      "That play does not beat the current combination.": "所选牌大不过当前桌面的牌。",
+      "You cannot pass when leading a trick.": "轮到你领出时不能不出。",
+      "Hint is only available on your turn.": "轮到你出牌时才能使用提示。",
+      "Return a card of rank 10 or lower (not a level card or joker).": "请还一张10及以下的非级牌（不能是大小王）。",
+      "You already have active tables open. End one before creating another.": "你已有进行中的房间，请先结束再创建新房间。",
+      "Too many tables created recently. Please wait a moment.": "创建房间过于频繁，请稍后再试。",
+      "The server is at table capacity. Please try again shortly.": "当前房间数已达上限，请稍后再试。",
+    },
+  },
+
+  fr: {
+    brand: "Guandan",
+    pageTitle: "Guandan",
+    languageLabel: "Langue",
+    eyebrow: "Quatre joueurs · deux équipes",
+    lede: "Choisissez votre équipe, jouez face à votre partenaire, videz vos 27 cartes et montez du 2 à l'As.",
+    yourName: "Votre nom",
+    namePlaceholder: "Joueur",
+    chooseTeam: "Choisissez votre équipe",
+    team1: "Équipe 1",
+    team2: "Équipe 2",
+    createTable: "Créer une table",
+    codePlaceholder: "CODE",
+    joinTable: "Rejoindre",
+    rulesSummary: "Comment jouer une donne",
+    rulesBody:
+      "Jouez dans le sens antihoraire. Suivez avec la même combinaison plus forte ou jouez une bombe. Trois passes terminent le pli. Les cœurs du niveau actuel sont jokers. Les coéquipiers sont assis en face.",
+    levelLabel: "Niveau",
+    endGame: "Quitter la partie",
+    nowPrefix: "Tour",
+    phaseLobby: "salon",
+    phasePlaying: "en jeu",
+    phaseTributeReturn: "tribut",
+    phaseHandOver: "donne terminée",
+    phaseMatchOver: "match terminé",
+    waitingLobbyCenter: "Choisissez votre équipe ci-dessous. Les places libres deviennent des bots au démarrage.",
+    tributeCenter: "Tribut : rendez une carte de 10 ou moins.",
+    leadCenter: "Jouez n'importe quelle combinaison valide.",
+    handOverCenter: "Donne terminée",
+    matchOverCenter: "Match terminé",
+    emptySeat: "Place libre",
+    botTag: "(bot)",
+    partnerTag: "partenaire",
+    awayTag: "absent",
+    cardsCount: "{count} cartes",
+    place1: "1er",
+    place2: "2e",
+    place3: "3e",
+    place4: "4e",
+    yourTeamBadge: "Votre équipe",
+    teamFullBadge: "Complète",
+    joinTeamBtn: "Rejoindre {team}",
+    emptySlot: "Place libre",
+    passChip: "Passe",
+    hintBtn: "Indice",
+    passBtn: "Passer",
+    playBtn: "Jouer",
+    returnCardBtn: "Rendre la carte",
+    startMatchBtn: "Lancer la partie",
+    nextHandBtn: "Donne suivante",
+    statusLobby: "Dans le salon. Choisissez l'Équipe 1 ou l'Équipe 2 avant que l'hôte lance la partie.",
+    statusTributeReturn: "Sélectionnez une carte à rendre en tribut.",
+    statusYourTurn: "À votre tour.",
+    statusOtherTurn: "À {name} de jouer.",
+    statusHandOver: "Donne terminée. {name} finit 1er. Les gagnants montent de {gain}.",
+    statusHandOverSimple: "Donne terminée.",
+    statusMatchWon: "Votre équipe a remporté le match.",
+    statusMatchLost: "L'autre équipe a remporté le match.",
+    noBeatingPlay: "Aucun coup gagnant. Vous pouvez passer.",
+    connecting: "Connexion…",
+    reconnecting: "Reconnexion…",
+    connectionHiccup: "Coupure réseau — reconnexion…",
+    cannotConnect: "Impossible de joindre le serveur.",
+    cannotReach: "Serveur inaccessible. Veuillez réessayer.",
+    hostEndedNotice: "L'hôte a mis fin à la partie.",
+    tableClosedNotice: "La table n'est plus ouverte.",
+    blackJoker: "Joker noir",
+    redJoker: "Joker rouge",
+    comboSingle: "Simple {rank}",
+    comboPair: "Paire de {rank}",
+    comboTriple: "Brelan de {rank}",
+    comboFullHouse: "Full aux {rank}",
+    comboStraight: "Suite au {rank}",
+    comboTube: "3 paires suivies au {rank}",
+    comboPlate: "2 brelans suivis au {rank}",
+    comboBomb: "Bombe ({size}) de {rank}",
+    comboStraightFlush: "Quinte flush au {rank}",
+    comboJokerBomb: "Bombe des 4 Jokers",
+    logJoinedTeam: "{name} a rejoint {team}.",
+    logSwitchedTeam: "{name} a changé pour {team}.",
+    logLeftTable: "{name} a quitté la table.",
+    logDisconnected: "{name} s'est déconnecté.",
+    logMatchStarted: "La partie commence. Les deux équipes démarrent au niveau 2.",
+    logHandDealt: "Donne {handNumber} distribuée. Les cartes de niveau sont les {level}.",
+    logLeadsFirstTrick: "{name} entame le premier pli.",
+    logTributeResisted: "Tribut refusé : un joueur a les deux jokers rouges. {name} entame.",
+    logPaidTribute: "{from} a payé le tribut {card} à {to}.",
+    logReturnedTribute: "{from} a rendu une carte à {to}.",
+    logLeadsAfterTribute: "{name} entame après le tribut.",
+    logPlayed: "{name} a joué {combo}.",
+    logFinished: "{name} a terminé {place}.",
+    logPassed: "{name} a passé.",
+    logTakesLeadPartner: "{name} reprend la main pour son partenaire.",
+    logLeadsNextTrick: "{name} entame le pli suivant.",
+    logTeamWonMatch: "{team} remporte le match.",
+    logStayedOnAce: "{team} termine 1er mais reste à l'As car le partenaire est dernier.",
+    logTeamWonHand: "{team} gagne la donne et monte de {gain} vers {level}.",
+    logHostEnded: "L'hôte a mis fin à la partie.",
+    errors: {
+      "Enter a table code.": "Entrez un code de table.",
+      "No table with that code.": "Aucune table avec ce code.",
+      "That table has ended.": "Cette table est terminée.",
+      "That table is already playing.": "Cette table est déjà en cours de jeu.",
+      "Team 1 is full.": "L'Équipe 1 est complète.",
+      "Team 2 is full.": "L'Équipe 2 est complète.",
+      "No empty seat.": "Aucune place libre.",
+      "That seat is taken.": "Cette place est déjà prise.",
+      "You can only switch teams before a hand starts.": "Vous ne pouvez changer d'équipe qu'avant le début de la donne.",
+      "Pick Team 1 or Team 2.": "Choisissez l'Équipe 1 ou l'Équipe 2.",
+      "Only the host can start the match.": "Seul l'hôte peut lancer la partie.",
+      "Only the host can deal the next hand.": "Seul l'hôte peut distribuer la donne suivante.",
+      "Only the host can end the game.": "Seul l'hôte peut mettre fin à la partie.",
+      "It is not your turn.": "Ce n'est pas votre tour.",
+      "Select cards to play.": "Sélectionnez des cartes à jouer.",
+      "Those cards are not a legal combination.": "Cette combinaison n'est pas valide.",
+      "That play does not beat the current combination.": "Ce coup ne bat pas la combinaison actuelle.",
+      "You cannot pass when leading a trick.": "Impossible de passer lorsque vous entamez un pli.",
+      "Hint is only available on your turn.": "L'indice n'est disponible qu'à votre tour.",
+      "Return a card of rank 10 or lower (not a level card or joker).": "Rendez une carte de valeur 10 ou moins (hors niveau et joker).",
+      "You already have active tables open. End one before creating another.": "Vous avez déjà des tables ouvertes. Terminez-en une d'abord.",
+      "Too many tables created recently. Please wait a moment.": "Trop de tables créées récemment. Patientez un instant.",
+      "The server is at table capacity. Please try again shortly.": "Capacité du serveur atteinte. Réessayez bientôt.",
+    },
+  },
+
+  de: {
+    brand: "Guandan",
+    pageTitle: "Guandan",
+    languageLabel: "Sprache",
+    eyebrow: "Vier Spieler · zwei Teams",
+    lede: "Wähle dein Team, sitze deinem Partner gegenüber, spiele alle 27 Karten aus und steige von 2 bis Ass auf.",
+    yourName: "Dein Name",
+    namePlaceholder: "Spieler",
+    chooseTeam: "Team wählen",
+    team1: "Team 1",
+    team2: "Team 2",
+    createTable: "Tisch erstellen",
+    codePlaceholder: "CODE",
+    joinTable: "Beitreten",
+    rulesSummary: "So funktioniert eine Runde",
+    rulesBody:
+      "Gespielt wird gegen den Uhrzeigersinn. Folge mit der gleichen Kombination in höherem Wert oder wirf eine Bombe. Drei Pässe beenden den Stich. Herzen der aktuellen Stufe sind Joker. Teammitglieder sitzen sich gegenüber.",
+    levelLabel: "Stufe",
+    endGame: "Spiel beenden",
+    nowPrefix: "Jetzt",
+    phaseLobby: "Lobby",
+    phasePlaying: "im Spiel",
+    phaseTributeReturn: "Tribut",
+    phaseHandOver: "Runde vorbei",
+    phaseMatchOver: "Match vorbei",
+    waitingLobbyCenter: "Wähle unten dein Team. Freie Plätze werden beim Start mit Bots besetzt.",
+    tributeCenter: "Tribut: Gib eine Karte mit Wert 10 oder niedriger zurück.",
+    leadCenter: "Spiele eine beliebige gültige Kombination an.",
+    handOverCenter: "Runde beendet",
+    matchOverCenter: "Match beendet",
+    emptySeat: "Freier Platz",
+    botTag: "(Bot)",
+    partnerTag: "Partner",
+    awayTag: "abwesend",
+    cardsCount: "{count} Karten",
+    place1: "1.",
+    place2: "2.",
+    place3: "3.",
+    place4: "4.",
+    yourTeamBadge: "Dein Team",
+    teamFullBadge: "Voll",
+    joinTeamBtn: "{team} beitreten",
+    emptySlot: "Freier Platz",
+    passChip: "Passen",
+    hintBtn: "Tipp",
+    passBtn: "Passen",
+    playBtn: "Ausspielen",
+    returnCardBtn: "Karte zurückgeben",
+    startMatchBtn: "Match starten",
+    nextHandBtn: "Nächste Runde",
+    statusLobby: "In der Lobby. Spieler können vor dem Start Team 1 oder Team 2 wählen.",
+    statusTributeReturn: "Wähle eine Karte für die Tribut-Rückgabe.",
+    statusYourTurn: "Du bist am Zug.",
+    statusOtherTurn: "{name} ist am Zug.",
+    statusHandOver: "Runde vorbei. {name} wurde Erster. Gewinner steigen um {gain}.",
+    statusHandOverSimple: "Runde vorbei.",
+    statusMatchWon: "Dein Team hat das Match gewonnen.",
+    statusMatchLost: "Das andere Team hat das Match gewonnen.",
+    noBeatingPlay: "Kein höherer Zug möglich. Du kannst passen.",
+    connecting: "Verbinde…",
+    reconnecting: "Verbinde neu…",
+    connectionHiccup: "Verbindungsstörung — verbinde neu…",
+    cannotConnect: "Verbindung zum Spielserver fehlgeschlagen.",
+    cannotReach: "Server nicht erreichbar. Bitte erneut versuchen.",
+    hostEndedNotice: "Der Host hat das Spiel beendet.",
+    tableClosedNotice: "Der Tisch ist nicht mehr geöffnet.",
+    blackJoker: "Schwarzer Joker",
+    redJoker: "Roter Joker",
+    comboSingle: "Einzelkarte {rank}",
+    comboPair: "Paar {rank}",
+    comboTriple: "Drilling {rank}",
+    comboFullHouse: "Full House {rank}",
+    comboStraight: "Straße bis {rank}",
+    comboTube: "3 Paare in Folge bis {rank}",
+    comboPlate: "2 Drillinge in Folge bis {rank}",
+    comboBomb: "{size}er-Bombe {rank}",
+    comboStraightFlush: "Straight Flush bis {rank}",
+    comboJokerBomb: "Joker-Bombe",
+    logJoinedTeam: "{name} ist {team} beigetreten.",
+    logSwitchedTeam: "{name} hat zu {team} gewechselt.",
+    logLeftTable: "{name} hat den Tisch verlassen.",
+    logDisconnected: "{name} hat die Verbindung verloren.",
+    logMatchStarted: "Match gestartet. Beide Teams beginnen auf Stufe 2.",
+    logHandDealt: "Runde {handNumber} ausgeteilt. Stufenkarten sind {level}.",
+    logLeadsFirstTrick: "{name} eröffnet den ersten Stich.",
+    logTributeResisted: "Tribut abgewehrt: beide roten Joker auf der Hand. {name} eröffnet.",
+    logPaidTribute: "{from} zahlte Tribut {card} an {to}.",
+    logReturnedTribute: "{from} gab eine Karte an {to} zurück.",
+    logLeadsAfterTribute: "{name} eröffnet nach dem Tribut.",
+    logPlayed: "{name} spielte {combo}.",
+    logFinished: "{name} beendete als {place}",
+    logPassed: "{name} passte.",
+    logTakesLeadPartner: "{name} übernimmt das Anspiel für den Partner.",
+    logLeadsNextTrick: "{name} eröffnet den nächsten Stich.",
+    logTeamWonMatch: "{team} gewinnt das Match.",
+    logStayedOnAce: "{team} wurde Erster, bleibt aber auf Ass, weil der Partner Letzter wurde.",
+    logTeamWonHand: "{team} gewinnt die Runde und steigt um {gain} auf {level}.",
+    logHostEnded: "Der Host hat das Spiel beendet.",
+    errors: {
+      "Enter a table code.": "Gib einen Tischcode ein.",
+      "No table with that code.": "Kein Tisch mit diesem Code gefunden.",
+      "That table has ended.": "Dieser Tisch wurde beendet.",
+      "That table is already playing.": "An diesem Tisch wird bereits gespielt.",
+      "Team 1 is full.": "Team 1 ist voll.",
+      "Team 2 is full.": "Team 2 ist voll.",
+      "No empty seat.": "Kein freier Platz.",
+      "That seat is taken.": "Dieser Platz ist bereits belegt.",
+      "You can only switch teams before a hand starts.": "Teamwechsel ist nur vor Rundenbeginn möglich.",
+      "Pick Team 1 or Team 2.": "Wähle Team 1 oder Team 2.",
+      "Only the host can start the match.": "Nur der Host kann das Match starten.",
+      "Only the host can deal the next hand.": "Nur der Host kann die nächste Runde austeilen.",
+      "Only the host can end the game.": "Nur der Host kann das Spiel beenden.",
+      "It is not your turn.": "Du bist nicht am Zug.",
+      "Select cards to play.": "Wähle Karten zum Ausspielen aus.",
+      "Those cards are not a legal combination.": "Das ist keine gültige Kombination.",
+      "That play does not beat the current combination.": "Dieser Zug schlägt die aktuelle Kombination nicht.",
+      "You cannot pass when leading a trick.": "Beim Anspielen kannst du nicht passen.",
+      "Hint is only available on your turn.": "Tipps gibt es nur, wenn du am Zug bist.",
+      "Return a card of rank 10 or lower (not a level card or joker).": "Gib eine Karte mit Wert 10 oder niedriger zurück (keine Stufenkarte oder Joker).",
+      "You already have active tables open. End one before creating another.": "Du hast bereits aktive Tische offen. Beende zuerst einen.",
+      "Too many tables created recently. Please wait a moment.": "Zu viele Tische in kurzer Zeit erstellt. Bitte warte kurz.",
+      "The server is at table capacity. Please try again shortly.": "Der Server ist voll ausgelastet. Bitte später erneut versuchen.",
+    },
+  },
+
+  es: {
+    brand: "Guandan",
+    pageTitle: "Guandan",
+    languageLabel: "Idioma",
+    eyebrow: "Cuatro jugadores · dos equipos",
+    lede: "Elige tu equipo, siéntate frente a tu compañero, descarta las 27 cartas y sube del 2 al As.",
+    yourName: "Tu nombre",
+    namePlaceholder: "Jugador",
+    chooseTeam: "Elige tu equipo",
+    team1: "Equipo 1",
+    team2: "Equipo 2",
+    createTable: "Crear mesa",
+    codePlaceholder: "CÓDIGO",
+    joinTable: "Unirse",
+    rulesSummary: "Cómo se juega una mano",
+    rulesBody:
+      "Se juega en sentido antihorario. Responde con la misma combinación de mayor rango o lanza una bomba. Tres pasos terminan la baza. Los corazones del nivel actual son comodines. Los compañeros se sientan enfrente.",
+    levelLabel: "Nivel",
+    endGame: "Terminar partida",
+    nowPrefix: "Turno",
+    phaseLobby: "sala",
+    phasePlaying: "jugando",
+    phaseTributeReturn: "tributo",
+    phaseHandOver: "mano terminada",
+    phaseMatchOver: "partida terminada",
+    waitingLobbyCenter: "Elige tu equipo abajo. Los asientos vacíos serán bots cuando el anfitrión empiece.",
+    tributeCenter: "Tributo: devuelve una carta de 10 o menor.",
+    leadCenter: "Abre con cualquier combinación legal.",
+    handOverCenter: "Mano terminada",
+    matchOverCenter: "Partida terminada",
+    emptySeat: "Asiento libre",
+    botTag: "(bot)",
+    partnerTag: "compañero",
+    awayTag: "ausente",
+    cardsCount: "{count} cartas",
+    place1: "1.º",
+    place2: "2.º",
+    place3: "3.º",
+    place4: "4.º",
+    yourTeamBadge: "Tu equipo",
+    teamFullBadge: "Lleno",
+    joinTeamBtn: "Unirse a {team}",
+    emptySlot: "Asiento libre",
+    passChip: "Paso",
+    hintBtn: "Pista",
+    passBtn: "Pasar",
+    playBtn: "Jugar",
+    returnCardBtn: "Devolver carta",
+    startMatchBtn: "Iniciar partida",
+    nextHandBtn: "Siguiente mano",
+    statusLobby: "En la sala. Los jugadores pueden elegir Equipo 1 o Equipo 2 antes de empezar.",
+    statusTributeReturn: "Selecciona una carta para devolver por tributo.",
+    statusYourTurn: "Tu turno.",
+    statusOtherTurn: "Turno de {name}.",
+    statusHandOver: "Mano terminada. {name} acabó 1.º. Los ganadores suben {gain}.",
+    statusHandOverSimple: "Mano terminada.",
+    statusMatchWon: "Tu equipo ganó la partida.",
+    statusMatchLost: "El otro equipo ganó la partida.",
+    noBeatingPlay: "No hay jugada superior. Puedes pasar.",
+    connecting: "Conectando…",
+    reconnecting: "Reconectando…",
+    connectionHiccup: "Corte de red — reconectando…",
+    cannotConnect: "No se pudo conectar al servidor.",
+    cannotReach: "No se pudo contactar con el servidor. Inténtalo de nuevo.",
+    hostEndedNotice: "El anfitrión terminó la partida.",
+    tableClosedNotice: "La mesa ya no está abierta.",
+    blackJoker: "Comodín negro",
+    redJoker: "Comodín rojo",
+    comboSingle: "Carta sola {rank}",
+    comboPair: "Pareja de {rank}",
+    comboTriple: "Trío de {rank}",
+    comboFullHouse: "Full de {rank}",
+    comboStraight: "Escalera al {rank}",
+    comboTube: "3 parejas seguidas al {rank}",
+    comboPlate: "2 tríos seguidos al {rank}",
+    comboBomb: "Bomba ({size}) de {rank}",
+    comboStraightFlush: "Escalera de color al {rank}",
+    comboJokerBomb: "Bomba de comodines",
+    logJoinedTeam: "{name} se unió a {team}.",
+    logSwitchedTeam: "{name} se cambió a {team}.",
+    logLeftTable: "{name} salió de la mesa.",
+    logDisconnected: "{name} se desconectó.",
+    logMatchStarted: "Partida iniciada. Ambos equipos comienzan en nivel 2.",
+    logHandDealt: "Mano {handNumber} repartida. Las cartas de nivel son {level}.",
+    logLeadsFirstTrick: "{name} abre la primera baza.",
+    logTributeResisted: "Tributo resistido: alguien tenía los dos comodines rojos. Abre {name}.",
+    logPaidTribute: "{from} pagó tributo {card} a {to}.",
+    logReturnedTribute: "{from} devolvió una carta a {to}.",
+    logLeadsAfterTribute: "{name} abre tras el tributo.",
+    logPlayed: "{name} jugó {combo}.",
+    logFinished: "{name} terminó {place}.",
+    logPassed: "{name} pasó.",
+    logTakesLeadPartner: "{name} toma la salida por su compañero.",
+    logLeadsNextTrick: "{name} abre la siguiente baza.",
+    logTeamWonMatch: "{team} gana la partida.",
+    logStayedOnAce: "{team} terminó primero pero sigue en As porque su compañero fue último.",
+    logTeamWonHand: "{team} gana la mano y sube {gain} hasta {level}.",
+    logHostEnded: "El anfitrión terminó la partida.",
+    errors: {
+      "Enter a table code.": "Introduce un código de mesa.",
+      "No table with that code.": "No hay ninguna mesa con ese código.",
+      "That table has ended.": "Esa mesa ya ha terminado.",
+      "That table is already playing.": "Esa mesa ya está jugando.",
+      "Team 1 is full.": "El Equipo 1 está lleno.",
+      "Team 2 is full.": "El Equipo 2 está lleno.",
+      "No empty seat.": "No hay asientos libres.",
+      "That seat is taken.": "Ese asiento ya está ocupado.",
+      "You can only switch teams before a hand starts.": "Solo puedes cambiar de equipo antes de empezar la mano.",
+      "Pick Team 1 or Team 2.": "Elige Equipo 1 o Equipo 2.",
+      "Only the host can start the match.": "Solo el anfitrión puede iniciar la partida.",
+      "Only the host can deal the next hand.": "Solo el anfitrión puede repartir la siguiente mano.",
+      "Only the host can end the game.": "Solo el anfitrión puede terminar la partida.",
+      "It is not your turn.": "No es tu turno.",
+      "Select cards to play.": "Selecciona cartas para jugar.",
+      "Those cards are not a legal combination.": "Esas cartas no forman una combinación válida.",
+      "That play does not beat the current combination.": "Esa jugada no supera la combinación actual.",
+      "You cannot pass when leading a trick.": "No puedes pasar al abrir una baza.",
+      "Hint is only available on your turn.": "La pista solo está disponible en tu turno.",
+      "Return a card of rank 10 or lower (not a level card or joker).": "Devuelve una carta de valor 10 o inferior (sin carta de nivel ni comodín).",
+      "You already have active tables open. End one before creating another.": "Ya tienes mesas activas abiertas. Termina una primero.",
+      "Too many tables created recently. Please wait a moment.": "Demasiadas mesas creadas recientemente. Espera un momento.",
+      "The server is at table capacity. Please try again shortly.": "El servidor está lleno. Inténtalo de nuevo en breve.",
+    },
+  },
+};
+
+function normalizeLang(input) {
+  const raw = String(input || "").trim().toLowerCase();
+  if (raw === "zh" || raw.startsWith("zh-")) return "zh-CN";
+  if (raw === "fr" || raw.startsWith("fr-")) return "fr";
+  if (raw === "de" || raw.startsWith("de-")) return "de";
+  if (raw === "es" || raw.startsWith("es-")) return "es";
+  return "en";
+}
+
+function detectInitialLang() {
+  try {
+    const param = new URLSearchParams(window.location.search).get("lang");
+    if (param) return normalizeLang(param);
+  } catch {}
+  const saved = localStorage.getItem("guandan-lang");
+  if (saved && DICT[saved]) return saved;
+  return normalizeLang(navigator.language || "en");
+}
+
+let currentLang = detectInitialLang();
+
+function getLang() {
+  return currentLang;
+}
+
+function setLang(lang) {
+  const next = normalizeLang(lang);
+  currentLang = DICT[next] ? next : "en";
+  localStorage.setItem("guandan-lang", currentLang);
+  document.documentElement.lang = currentLang;
+  document.title = t("pageTitle");
+  return currentLang;
+}
+
+function t(key, vars = {}) {
+  const table = DICT[currentLang] || DICT.en;
+  let template = table[key] ?? DICT.en[key] ?? key;
+  for (const [k, v] of Object.entries(vars)) {
+    template = template.replaceAll(`{${k}}`, String(v));
+  }
+  return template;
+}
+
+function tTeam(team) {
+  return team === 1 ? t("team2") : t("team1");
+}
+
+function tError(message) {
+  if (!message) return "";
+  const table = DICT[currentLang] || DICT.en;
+  return (table.errors && table.errors[message]) || message;
+}
+
+function tCombo(combo, handLevel) {
+  if (!combo) return "";
+  const level = combo.level ?? handLevel ?? 2;
+  const rankName = (r) => {
+    if (r === 1) return "A";
+    if (r === 20) return RANK_LABELS[level] || String(level);
+    if (r === 99) return t("blackJoker");
+    if (r === 100) return t("redJoker");
+    return RANK_LABELS[r] || String(r);
+  };
+  const rank = rankName(combo.strength);
+  switch (combo.type) {
+    case "single":
+      return t("comboSingle", { rank });
+    case "pair":
+      return t("comboPair", { rank });
+    case "triple":
+      return t("comboTriple", { rank });
+    case "fullHouse":
+      return t("comboFullHouse", { rank });
+    case "straight":
+      return t("comboStraight", { rank });
+    case "tube":
+      return t("comboTube", { rank });
+    case "plate":
+      return t("comboPlate", { rank });
+    case "bomb":
+      return t("comboBomb", { size: combo.size || 4, rank });
+    case "straightFlush":
+      return t("comboStraightFlush", { rank });
+    case "jokerBomb":
+      return t("comboJokerBomb");
+    default:
+      return combo.label || combo.type || "";
+  }
+}
+
+function tLog(entry, handLevel) {
+  if (!entry) return "";
+  if (!entry.key) return entry.text || "";
+  const p = entry.params || {};
+  switch (entry.key) {
+    case "joinedTeam":
+      return t("logJoinedTeam", { name: p.name, team: tTeam(p.team) });
+    case "switchedTeam":
+      return t("logSwitchedTeam", { name: p.name, team: tTeam(p.team) });
+    case "leftTable":
+      return t("logLeftTable", { name: p.name });
+    case "disconnected":
+      return t("logDisconnected", { name: p.name });
+    case "matchStarted":
+      return t("logMatchStarted");
+    case "handDealt":
+      return t("logHandDealt", { handNumber: p.handNumber, level: p.level });
+    case "leadsFirstTrick":
+      return t("logLeadsFirstTrick", { name: p.name });
+    case "tributeResisted":
+      return t("logTributeResisted", { name: p.name });
+    case "paidTribute":
+      return t("logPaidTribute", { from: p.from, card: p.card, to: p.to });
+    case "returnedTribute":
+      return t("logReturnedTribute", { from: p.from, to: p.to });
+    case "leadsAfterTribute":
+      return t("logLeadsAfterTribute", { name: p.name });
+    case "played":
+      return t("logPlayed", { name: p.name, combo: tCombo(p.combo, handLevel) });
+    case "finished":
+      return t("logFinished", { name: p.name, place: t(`place${p.place}`) });
+    case "passed":
+      return t("logPassed", { name: p.name });
+    case "takesLeadPartner":
+      return t("logTakesLeadPartner", { name: p.name });
+    case "leadsNextTrick":
+      return t("logLeadsNextTrick", { name: p.name });
+    case "teamWonMatch":
+      return t("logTeamWonMatch", { team: tTeam(p.team) });
+    case "stayedOnAce":
+      return t("logStayedOnAce", { team: tTeam(p.team) });
+    case "teamWonHand":
+      return t("logTeamWonHand", { team: tTeam(p.team), gain: p.gain, level: p.level });
+    case "hostEnded":
+      return t("logHostEnded");
+    default:
+      return entry.text || "";
+  }
+}
+
+document.documentElement.lang = currentLang;
+document.title = t("pageTitle");

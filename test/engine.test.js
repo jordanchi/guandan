@@ -53,4 +53,36 @@ describe("match engine", () => {
     assert.equal(room.finishOrder.length, 4);
     assert.ok(room.lastResult);
   });
+
+  it("lets players choose Team 1 or Team 2 when joining and switch teams in the lobby", () => {
+    const room = engine.createRoom("TEAM");
+    const r1 = engine.sit(room, { id: "p1", name: "Ada" }, null, 0);
+    assert.equal(r1.seat, 0);
+    const r2 = engine.sit(room, { id: "p2", name: "Bob" }, null, 0);
+    assert.equal(r2.seat, 2); // partner seat opposite seat 0
+
+    // Team 1 is now full
+    const full = engine.sit(room, { id: "p3", name: "Cara" }, null, 0);
+    assert.equal(full.error, "Team 1 is full.");
+
+    // Cara joins Team 2
+    const r3 = engine.sit(room, { id: "p3", name: "Cara" }, null, 1);
+    assert.equal(r3.seat, 1);
+
+    // Host Ada switches to Team 2 and remains host
+    const sw = engine.switchTeam(room, "p1", 1);
+    assert.equal(sw.ok, true);
+    assert.equal(sw.seat, 3);
+    assert.equal(room.hostId, "p1");
+    assert.equal(room.seats[0], null);
+
+    // Team 2 is now full, so Bob cannot switch to Team 2
+    const swFull = engine.switchTeam(room, "p2", 1);
+    assert.equal(swFull.error, "Team 2 is full.");
+
+    // Cannot switch teams once playing
+    engine.startMatch(room, "p1", { fillEmpty: true });
+    const midHand = engine.switchTeam(room, "p2", 1);
+    assert.match(midHand.error, /before a hand starts/i);
+  });
 });

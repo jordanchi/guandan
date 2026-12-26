@@ -252,4 +252,57 @@ describe("http and ws session transport", () => {
     assert.equal(rejoin.body.messages[0].type, "error");
     assert.match(rejoin.body.messages[0].message, /ended/i);
   });
+
+  it("lets players pick a team when creating/joining, switch teams, and use international names", async () => {
+    const p1 = await post("/api/connect", { name: "小明" });
+    const p2 = await post("/api/connect", { name: "Renée" });
+    const p3 = await post("/api/connect", { name: "José" });
+
+    const created = await post(
+      "/api/message",
+      { message: { type: "create", name: "小明", team: 1 } },
+      p1.body.token
+    );
+    assert.equal(created.status, 200);
+    const createdState = created.body.messages[0].state;
+    assert.equal(createdState.yourTeam, 1);
+    assert.equal(createdState.seats[createdState.you].name, "小明");
+    const code = createdState.code;
+
+    // Renée joins Team 2 (same team as host!)
+    const joined2 = await post(
+      "/api/message",
+      { message: { type: "join", code, name: "Renée", team: 1 } },
+      p2.body.token
+    );
+    assert.equal(joined2.status, 200);
+    assert.equal(joined2.body.messages[0].state.yourTeam, 1);
+    assert.equal(joined2.body.messages[0].state.seats[joined2.body.messages[0].state.you].name, "Renée");
+
+    // José tries Team 2 -> full!
+    const fullAttempt = await post(
+      "/api/message",
+      { message: { type: "join", code, name: "José", team: 1 } },
+      p3.body.token
+    );
+    assert.equal(fullAttempt.body.messages[0].type, "error");
+    assert.equal(fullAttempt.body.messages[0].message, "Team 2 is full.");
+
+    // José joins Team 1
+    const joined1 = await post(
+      "/api/message",
+      { message: { type: "join", code, name: "José", team: 0 } },
+      p3.body.token
+    );
+    assert.equal(joined1.body.messages[0].state.yourTeam, 0);
+
+    // Renée switches from Team 2 to Team 1 in the lobby
+    const switched = await post(
+      "/api/message",
+      { message: { type: "switchTeam", team: 0 } },
+      p2.body.token
+    );
+    assert.equal(switched.status, 200);
+    assert.equal(switched.body.messages[0].state.yourTeam, 0);
+  });
 });

@@ -90,10 +90,16 @@ function cleanCode(code) {
 
 function cleanName(name) {
   const text = String(name || "")
-    .replace(/[^\w \-'.]/g, "")
+    .replace(/[^\w \-'.\u4e00-\u9fff\u00c0-\u024f]/g, "")
     .trim()
     .slice(0, 16);
   return text || "Player";
+}
+
+function cleanTeam(team) {
+  if (team === 0 || team === "0") return 0;
+  if (team === 1 || team === "1") return 1;
+  return null;
 }
 
 function computeNextBotAt(room, delayMs = BOT_FIRST_DELAY_MS) {
@@ -191,7 +197,7 @@ async function loadSession(token) {
   };
 }
 
-async function createPersistedRoom(meta, ip) {
+async function createPersistedRoom(meta, ip, team = 0) {
   if (!checkRateLimit("create-room", ip, MAX_ROOMS_PER_IP)) {
     return { error: "Too many tables created recently. Please wait a moment." };
   }
@@ -224,10 +230,11 @@ async function createPersistedRoom(meta, ip) {
     return { error: "You already have active tables open. End one before creating another." };
   }
 
+  const targetTeam = team === 1 ? 1 : 0;
   for (let attempt = 0; attempt < 8; attempt++) {
     const code = randomCode();
     const room = engine.createRoom(code);
-    const result = engine.sit(room, { id: meta.playerId, name: meta.name }, 0);
+    const result = engine.sit(room, { id: meta.playerId, name: meta.name }, null, targetTeam);
     if (result.error) return { error: result.error };
     try {
       const rows = await sql(
@@ -372,7 +379,8 @@ async function handleAction(meta, msg, { sourceWs = null, ip = "unknown" } = {})
   }
 
   if (msg.type === "create") {
-    const created = await createPersistedRoom(meta, ip);
+    const team = cleanTeam(msg.team) ?? 0;
+    const created = await createPersistedRoom(meta, ip, team);
     if (created.error) return [{ type: "error", message: created.error }];
     meta.roomCode = created.room.code;
     return [
@@ -387,13 +395,15 @@ async function handleAction(meta, msg, { sourceWs = null, ip = "unknown" } = {})
   if (msg.type === "join") {
     const code = cleanCode(msg.code);
     if (!code) return [{ type: "error", message: "Enter a table code." }];
+    const team = cleanTeam(msg.team);
     const joined = await mutateRoom(
       code,
       (room) => {
         const result = engine.sit(
           room,
           { id: meta.playerId, name: meta.name },
-          msg.seat
+          msg.seat,
+          team
         );
         if (result.error) return { error: result.error };
         return { changed: true };
@@ -467,6 +477,7 @@ async function handleAction(meta, msg, { sourceWs = null, ip = "unknown" } = {})
   }
 
   const actions = {
+    switchTeam: (room) => engine.switchTeam(room, meta.playerId, cleanTeam(msg.team)),
     start: (room) =>
       engine.startMatch(room, meta.playerId, { fillEmpty: msg.fillEmpty !== false }),
     play: (room) => {

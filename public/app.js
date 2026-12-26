@@ -7,6 +7,7 @@ const tableError = document.getElementById("table-error");
 const state = {
   token: localStorage.getItem("guandan-token") || null,
   name: localStorage.getItem("guandan-name") || "",
+  chosenTeam: Number(localStorage.getItem("guandan-team")) === 1 ? 1 : 0,
   ws: null,
   transport: null,
   ready: false,
@@ -22,17 +23,89 @@ const state = {
   pollInFlight: false,
   pollFailures: 0,
   httpQueue: Promise.resolve(),
+  lastNoticeKey: "",
+  lastErrorRaw: "",
 };
 let drag = null;
 
 document.getElementById("name").value = state.name;
 
-function showError(el, message) {
-  el.hidden = !message;
-  el.textContent = message || "";
+function populateLangSelectors() {
+  const selects = [
+    document.getElementById("lang-select"),
+    document.getElementById("table-lang-select"),
+  ];
+  for (const sel of selects) {
+    sel.innerHTML = "";
+    for (const lang of LANGUAGES) {
+      const opt = document.createElement("option");
+      opt.value = lang.code;
+      opt.textContent = lang.label;
+      sel.appendChild(opt);
+    }
+    sel.value = getLang();
+    sel.onchange = () => {
+      setLang(sel.value);
+      for (const other of selects) other.value = getLang();
+      applyStaticTranslations();
+      if (state.view) render();
+      if (state.lastNoticeKey) showNotice(t(state.lastNoticeKey), state.lastNoticeKey);
+      if (state.lastErrorRaw) {
+        showError(lobby.hidden ? tableError : lobbyError, state.lastErrorRaw);
+      }
+    };
+  }
 }
 
-function showNotice(message) {
+function applyStaticTranslations() {
+  document.getElementById("lang-select").setAttribute("aria-label", t("languageLabel"));
+  document.getElementById("table-lang-select").setAttribute("aria-label", t("languageLabel"));
+  document.getElementById("lobby-eyebrow").textContent = t("eyebrow");
+  document.getElementById("lobby-title").textContent = t("brand");
+  document.getElementById("lobby-lede").textContent = t("lede");
+  document.getElementById("lbl-your-name").textContent = t("yourName");
+  document.getElementById("name").placeholder = t("namePlaceholder");
+  document.getElementById("lbl-choose-team").textContent = t("chooseTeam");
+  document.getElementById("pick-team-0").textContent = t("team1");
+  document.getElementById("pick-team-1").textContent = t("team2");
+  document.getElementById("create").textContent = t("createTable");
+  document.getElementById("code").placeholder = t("codePlaceholder");
+  document.getElementById("join").textContent = t("joinTable");
+  document.getElementById("rules-summary").textContent = t("rulesSummary");
+  document.getElementById("rules-body").textContent = t("rulesBody");
+  document.getElementById("table-brand").textContent = t("brand");
+  document.getElementById("lbl-team-1").textContent = t("team1");
+  document.getElementById("lbl-team-2").textContent = t("team2");
+  document.getElementById("lbl-hand-level").textContent = t("levelLabel");
+  document.getElementById("end-game").textContent = t("endGame");
+  document.getElementById("hint").textContent = t("hintBtn");
+  document.getElementById("pass").textContent = t("passBtn");
+  document.getElementById("start").textContent = t("startMatchBtn");
+  document.getElementById("next").textContent = t("nextHandBtn");
+  if (!state.view) {
+    document.getElementById("play").textContent = t("playBtn");
+  }
+}
+
+function setChosenTeam(team) {
+  state.chosenTeam = team === 1 ? 1 : 0;
+  localStorage.setItem("guandan-team", String(state.chosenTeam));
+  const b0 = document.getElementById("pick-team-0");
+  const b1 = document.getElementById("pick-team-1");
+  b0.classList.toggle("active", state.chosenTeam === 0);
+  b0.setAttribute("aria-pressed", String(state.chosenTeam === 0));
+  b1.classList.toggle("active", state.chosenTeam === 1);
+  b1.setAttribute("aria-pressed", String(state.chosenTeam === 1));
+}
+
+function showError(el, message) {
+  state.lastErrorRaw = message || "";
+  el.hidden = !message;
+  el.textContent = message ? tError(message) : "";
+}
+
+function showNotice(message, noticeKey = "") {
+  state.lastNoticeKey = message ? noticeKey : "";
   lobbyNotice.hidden = !message;
   lobbyNotice.textContent = message || "";
 }
@@ -49,7 +122,7 @@ function authHeaders(extra = {}) {
   return headers;
 }
 
-function returnToHome(notice) {
+function returnToHome(notice, noticeKey = "") {
   localStorage.removeItem("guandan-room");
   state.view = null;
   state.roomCode = null;
@@ -65,7 +138,7 @@ function returnToHome(notice) {
   document.getElementById("code").value = "";
   showError(tableError, "");
   showError(lobbyError, "");
-  showNotice(notice || "");
+  showNotice(notice || "", noticeKey);
 }
 
 function onServerMessage(msg) {
@@ -114,12 +187,18 @@ function onServerMessage(msg) {
     schedulePoll(450);
   } else if (msg.type === "ended") {
     if (!lobby.hidden && !state.view) return;
-    returnToHome(msg.byHost ? "" : msg.message || "The host ended the game.");
+    if (msg.byHost) {
+      returnToHome("");
+    } else if (msg.message === "The table is no longer open.") {
+      returnToHome(t("tableClosedNotice"), "tableClosedNotice");
+    } else {
+      returnToHome(t("hostEndedNotice"), "hostEndedNotice");
+    }
   } else if (msg.type === "hint") {
     state.selected = new Set(msg.cardIds || []);
     renderHand();
     updateActions();
-    if (!msg.cardIds.length) showError(tableError, "No beating play. You can pass.");
+    if (!msg.cardIds.length) showError(tableError, t("noBeatingPlay"));
   } else if (msg.type === "error") {
     if (
       state.autoRejoining &&
@@ -227,7 +306,7 @@ async function recoverConnection() {
   if (state.reconnecting) return;
   state.reconnecting = true;
   const target = lobby.hidden ? tableError : lobbyError;
-  showError(target, "Reconnecting…");
+  showError(target, t("reconnecting"));
   let delay = 500;
   while (state.reconnecting) {
     try {
@@ -292,7 +371,7 @@ async function runPollOnce() {
   } catch {
     state.pollFailures += 1;
     if (state.pollFailures >= 2 && state.roomCode) {
-      showError(tableError, "Connection hiccup — reconnecting…");
+      showError(tableError, t("connectionHiccup"));
     }
     const backoff = Math.min(500 * Math.pow(2, state.pollFailures - 1), 4000);
     if (state.roomCode) schedulePoll(backoff);
@@ -312,7 +391,7 @@ async function connect() {
   try {
     await ensureSession();
   } catch {
-    showError(lobbyError, "Could not connect to the table server.");
+    showError(lobbyError, t("cannotConnect"));
     return;
   }
   const wsOk = await connectWebSocket();
@@ -325,7 +404,7 @@ async function connect() {
 }
 
 function currentName() {
-  const name = document.getElementById("name").value.trim() || "Player";
+  const name = document.getElementById("name").value.trim() || t("namePlaceholder");
   state.name = name;
   localStorage.setItem("guandan-name", name);
   return name;
@@ -361,14 +440,11 @@ function send(payload) {
     state.httpQueue = state.httpQueue
       .then(() => postHttpMessage(payload))
       .catch(() =>
-        showError(
-          lobby.hidden ? tableError : lobbyError,
-          "Could not reach the table server. Please try again."
-        )
+        showError(lobby.hidden ? tableError : lobbyError, t("cannotReach"))
       );
     return;
   }
-  showError(lobby.hidden ? tableError : lobbyError, "Reconnecting…");
+  showError(lobby.hidden ? tableError : lobbyError, t("reconnecting"));
   recoverConnection();
 }
 
@@ -383,7 +459,7 @@ function whenReady(fn) {
     fn();
     return;
   }
-  showError(lobbyError, "Connecting…");
+  showError(lobbyError, t("connecting"));
   const started = Date.now();
   const timer = setInterval(() => {
     if (isConnected()) {
@@ -392,16 +468,19 @@ function whenReady(fn) {
       fn();
     } else if (Date.now() - started > 8000) {
       clearInterval(timer);
-      showError(lobbyError, "Could not connect to the table server.");
+      showError(lobbyError, t("cannotConnect"));
     }
   }, 50);
 }
+
+document.getElementById("pick-team-0").onclick = () => setChosenTeam(0);
+document.getElementById("pick-team-1").onclick = () => setChosenTeam(1);
 
 document.getElementById("create").onclick = () => {
   const name = currentName();
   showNotice("");
   whenReady(() => {
-    send({ type: "create", name });
+    send({ type: "create", name, team: state.chosenTeam });
   });
 };
 document.getElementById("join").onclick = () => {
@@ -409,7 +488,7 @@ document.getElementById("join").onclick = () => {
   const code = document.getElementById("code").value.trim().toUpperCase();
   showNotice("");
   whenReady(() => {
-    send({ type: "join", code, name });
+    send({ type: "join", code, name, team: state.chosenTeam });
   });
 };
 document.getElementById("play").onclick = () => {
@@ -455,10 +534,73 @@ function renderSeat(view, seat) {
   const you = view.you;
   const partner = you != null && seat === (you + 2) % 4;
   el.className = `seat ${["south", "east", "north", "west"][(seat - (you ?? 0) + 4) % 4]}${view.turn === seat && view.phase === "playing" ? " active" : ""}${partner ? " partner" : ""}`;
-  const place = info.finished >= 0 ? ` · ${["1st", "2nd", "3rd", "4th"][info.finished]}` : "";
-  const who = info.name || "Empty seat";
-  el.innerHTML = `<div class="name">${escapeHtml(who)}${info.bot ? " (bot)" : ""}</div>
-    <div class="meta">${info.count} cards${place}${info.connected || info.bot || !info.name ? "" : " · away"}</div>`;
+  const place = info.finished >= 0 ? ` · ${t(`place${info.finished + 1}`)}` : "";
+  const who = info.name || t("emptySeat");
+  const botText = info.bot ? ` ${t("botTag")}` : "";
+  const partnerHtml = partner ? ` <span class="partner-tag">· ${escapeHtml(t("partnerTag"))}</span>` : "";
+  const teamBadgeHtml = `<span class="team-badge ${info.team === 0 ? "t1" : "t2"}">${escapeHtml(tTeam(info.team))}</span>`;
+  const awayText = info.connected || info.bot || !info.name ? "" : ` · ${t("awayTag")}`;
+  el.innerHTML = `<div class="name">${escapeHtml(who)}${escapeHtml(botText)}${partnerHtml}${teamBadgeHtml}</div>
+    <div class="meta">${escapeHtml(t("cardsCount", { count: info.count }))}${escapeHtml(place)}${escapeHtml(awayText)}</div>`;
+}
+
+function renderLobbyTeams(view, container) {
+  const grid = document.createElement("div");
+  grid.className = "lobby-teams";
+  [0, 1].forEach((teamIdx) => {
+    const seats = view.seats.filter((s) => s.team === teamIdx);
+    const humans = seats.filter((s) => s.name && !s.bot);
+    const isMine = view.yourTeam === teamIdx;
+    const isFull = humans.length >= 2;
+
+    const card = document.createElement("div");
+    card.className = `team-card${isMine ? " mine" : ""}`;
+
+    const head = document.createElement("div");
+    head.className = "team-card-head";
+    const title = document.createElement("span");
+    title.textContent = tTeam(teamIdx);
+    head.appendChild(title);
+    if (isMine) {
+      const badge = document.createElement("span");
+      badge.className = `team-badge ${teamIdx === 0 ? "t1" : "t2"}`;
+      badge.textContent = t("yourTeamBadge");
+      head.appendChild(badge);
+    } else if (isFull) {
+      const badge = document.createElement("span");
+      badge.className = "team-badge";
+      badge.textContent = t("teamFullBadge");
+      head.appendChild(badge);
+    }
+    card.appendChild(head);
+
+    const list = document.createElement("ul");
+    list.className = "team-card-slots";
+    seats.forEach((s) => {
+      const li = document.createElement("li");
+      if (s.name) {
+        li.textContent = `${s.name}${s.bot ? ` ${t("botTag")}` : ""}`;
+      } else {
+        li.className = "empty";
+        li.textContent = t("emptySlot");
+      }
+      list.appendChild(li);
+    });
+    card.appendChild(list);
+
+    if (!isMine) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.dataset.switchTeam = String(teamIdx);
+      btn.textContent = t("joinTeamBtn", { team: tTeam(teamIdx) });
+      btn.disabled = isFull;
+      btn.onclick = () => send({ type: "switchTeam", team: teamIdx });
+      card.appendChild(btn);
+    }
+
+    grid.appendChild(card);
+  });
+  container.appendChild(grid);
 }
 
 function renderCenter(view) {
@@ -466,17 +608,18 @@ function renderCenter(view) {
   plays.innerHTML = "";
   const label = document.getElementById("trick-label");
   if (view.phase === "lobby") {
-    label.textContent = "Share the room code and start when ready.";
+    label.textContent = t("waitingLobbyCenter");
+    renderLobbyTeams(view, plays);
     return;
   }
   if (view.phase === "tributeReturn") {
-    label.textContent = "Tribute: return a card of 10 or lower.";
+    label.textContent = t("tributeCenter");
   } else if (view.trick?.current) {
-    label.textContent = view.trick.current.label;
+    label.textContent = tCombo(view.trick.current, view.handLevel);
   } else if (view.phase === "playing") {
-    label.textContent = "Lead any legal combination.";
+    label.textContent = t("leadCenter");
   } else if (view.phase === "handOver" || view.phase === "matchOver") {
-    label.textContent = view.phase === "matchOver" ? "Match over" : "Hand over";
+    label.textContent = view.phase === "matchOver" ? t("matchOverCenter") : t("handOverCenter");
   }
   if (!view.trick) return;
   view.trick.plays.forEach((play, seat) => {
@@ -485,12 +628,12 @@ function renderCenter(view) {
     wrap.style.textAlign = "center";
     const title = document.createElement("div");
     title.className = "meta";
-    title.textContent = view.seats[seat].name || `Seat ${seat + 1}`;
+    title.textContent = view.seats[seat].name || `${t("emptySeat")} ${seat + 1}`;
     wrap.appendChild(title);
     if (play.type === "pass") {
       const chip = document.createElement("div");
       chip.className = "pass-chip";
-      chip.textContent = "Pass";
+      chip.textContent = t("passChip");
       wrap.appendChild(chip);
     } else {
       const row = document.createElement("div");
@@ -632,14 +775,23 @@ function renderHand() {
   });
 }
 
+function localizedPhase(phase) {
+  if (phase === "lobby") return t("phaseLobby");
+  if (phase === "playing") return t("phasePlaying");
+  if (phase === "tributeReturn") return t("phaseTributeReturn");
+  if (phase === "handOver") return t("phaseHandOver");
+  if (phase === "matchOver") return t("phaseMatchOver");
+  return phase || "";
+}
+
 function render() {
   const view = state.view;
   if (!view) return;
   lobby.hidden = true;
   table.hidden = false;
   document.getElementById("room-code").textContent = view.code;
-  document.getElementById("lvl-ns").textContent = view.levels[0];
-  document.getElementById("lvl-ew").textContent = view.levels[1];
+  document.getElementById("lvl-t1").textContent = view.levels[0];
+  document.getElementById("lvl-t2").textContent = view.levels[1];
   document.getElementById("hand-level").textContent = view.handLevelLabel;
   for (let seat = 0; seat < 4; seat++) renderSeat(view, seat);
   renderCenter(view);
@@ -649,29 +801,29 @@ function render() {
   const myTurn = view.you != null && view.turn === view.you;
   const playing = view.phase === "playing";
   let status = "";
-  if (view.phase === "lobby") status = "Waiting in the lobby. Empty seats become bots when the host starts.";
+  if (view.phase === "lobby") status = t("statusLobby");
   else if (view.phase === "tributeReturn" && view.tribute?.pendingReturns?.includes(view.you)) {
-    status = "Select one card to return for tribute.";
-  } else if (playing && myTurn) status = "Your turn.";
-  else if (playing) status = `${view.seats[view.turn]?.name || "Someone"} to play.`;
+    status = t("statusTributeReturn");
+  } else if (playing && myTurn) status = t("statusYourTurn");
+  else if (playing) status = t("statusOtherTurn", { name: view.seats[view.turn]?.name || t("namePlaceholder") });
   else if (view.phase === "handOver") {
     const r = view.lastResult;
     status = r
-      ? `Hand over. ${view.seats[r.banker].name} finished first. Winner climbed ${r.gain || 0}.`
-      : "Hand over.";
+      ? t("statusHandOver", { name: view.seats[r.banker].name, gain: r.gain || 0 })
+      : t("statusHandOverSimple");
   } else if (view.phase === "matchOver") {
-    status = view.winnerTeam === view.yourTeam ? "Your team won the match." : "The other team won the match.";
+    status = view.winnerTeam === view.yourTeam ? t("statusMatchWon") : t("statusMatchLost");
   }
   document.getElementById("status").textContent = status;
 
-  const turnName = view.phase === "playing" ? view.seats[view.turn]?.name : view.phase;
-  document.getElementById("turn-banner").textContent = turnName ? `Now: ${turnName}` : "";
+  const turnName = view.phase === "playing" ? view.seats[view.turn]?.name : localizedPhase(view.phase);
+  document.getElementById("turn-banner").textContent = turnName ? `${t("nowPrefix")}: ${turnName}` : "";
 
   const log = document.getElementById("log");
   log.innerHTML = "";
   (view.log || []).forEach((entry) => {
     const li = document.createElement("li");
-    li.textContent = entry.text;
+    li.textContent = tLog(entry, view.handLevel);
     log.appendChild(li);
   });
   log.scrollTop = log.scrollHeight;
@@ -688,7 +840,7 @@ function updateActions() {
     (playing && myTurn && state.selected.size) ||
     (returning && state.selected.size === 1)
   );
-  document.getElementById("play").textContent = returning ? "Return card" : "Play";
+  document.getElementById("play").textContent = returning ? t("returnCardBtn") : t("playBtn");
   document.getElementById("pass").disabled = !(playing && myTurn && view.trick?.current);
   document.getElementById("hint").disabled = !(playing && myTurn);
   document.getElementById("start").hidden = !(view.phase === "lobby" && isHost);
@@ -704,4 +856,7 @@ function escapeHtml(text) {
     .replace(/"/g, "&quot;");
 }
 
+populateLangSelectors();
+setChosenTeam(state.chosenTeam);
+applyStaticTranslations();
 connect();

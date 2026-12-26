@@ -10,15 +10,25 @@
   <body>
     <div id="app">
       <section id="lobby" class="panel lobby">
-        <p class="eyebrow">Four players · two partnerships</p>
-        <h1>Guandan</h1>
-        <p class="lede">
-          Sit across from your partner, shed all 27 cards, and climb from 2 to Ace.
+        <div class="lobby-head">
+          <p id="lobby-eyebrow" class="eyebrow">Four players · two teams</p>
+          <select id="lang-select" class="lang-select" aria-label="Language"></select>
+        </div>
+        <h1 id="lobby-title">Guandan</h1>
+        <p id="lobby-lede" class="lede">
+          Pick a team, sit across from your partner, shed all 27 cards, and climb from 2 to Ace.
         </p>
         <label>
-          Your name
+          <span id="lbl-your-name">Your name</span>
           <input id="name" maxlength="16" placeholder="Player" />
         </label>
+        <div class="team-picker-wrap">
+          <span id="lbl-choose-team" class="field-label">Choose your team</span>
+          <div class="team-picker" role="radiogroup" aria-labelledby="lbl-choose-team">
+            <button type="button" id="pick-team-0" class="team-choice active" data-team="0" aria-pressed="true">Team 1</button>
+            <button type="button" id="pick-team-1" class="team-choice" data-team="1" aria-pressed="false">Team 2</button>
+          </div>
+        </div>
         <div class="row">
           <button id="create" class="primary">Create table</button>
         </div>
@@ -29,10 +39,10 @@
         <p id="lobby-notice" class="notice" hidden></p>
         <p id="lobby-error" class="error" hidden></p>
         <details>
-          <summary>How a hand works</summary>
-          <p>
+          <summary id="rules-summary">How a hand works</summary>
+          <p id="rules-body">
             Play counterclockwise. Follow with the same combination and a higher rank, or throw a bomb.
-            Three passes end the trick. Hearts of the current level are wild. Partners sit opposite.
+            Three passes end the trick. Hearts of the current level are wild. Teammates sit opposite.
           </p>
         </details>
       </section>
@@ -40,15 +50,16 @@
       <section id="table" hidden>
         <header class="topbar">
           <div>
-            <strong>Guandan</strong>
+            <strong id="table-brand">Guandan</strong>
             <span id="room-code" class="pill"></span>
           </div>
           <div class="levels">
-            <span>NS <b id="lvl-ns">2</b></span>
-            <span>EW <b id="lvl-ew">2</b></span>
-            <span>Level <b id="hand-level">2</b></span>
+            <span><span id="lbl-team-1">Team 1</span> <b id="lvl-t1">2</b></span>
+            <span><span id="lbl-team-2">Team 2</span> <b id="lvl-t2">2</b></span>
+            <span><span id="lbl-hand-level">Level</span> <b id="hand-level">2</b></span>
           </div>
           <div class="topbar-right">
+            <select id="table-lang-select" class="lang-select" aria-label="Language"></select>
             <div id="turn-banner" class="turn"></div>
             <button id="end-game" class="danger" hidden>End game</button>
           </div>
@@ -79,6 +90,7 @@
         <ol id="log" class="log"></ol>
       </section>
     </div>
+    <script src="/i18n.js"></script>
     <script src="/card-face.js"></script>
     <script src="/app.js"></script>
   </body>
