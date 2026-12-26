@@ -15,7 +15,9 @@ const {
 const {
   chooseInterpretation,
   highestTributeCard,
+  legalTributeCards,
   canReturnTribute,
+  legalReturnCards,
   chooseReturnCard,
   holdsBothRedJokers,
   tributeValue,
@@ -284,7 +286,7 @@ function setupTribute(room) {
 
   const resist = payers.some((seat) => holdsBothRedJokers(room.hands[seat]));
   if (resist) {
-    room.tribute = { resisted: true, exchanges: [] };
+    room.tribute = { resisted: true, pendingPayments: [], pendingReturns: [], exchanges: [] };
     room.phase = "playing";
     beginTrick(room, banker);
     pushLog(
@@ -296,10 +298,58 @@ function setupTribute(room) {
     return;
   }
 
-  const offers = payers.map((seat) => ({
-    from: seat,
-    card: highestTributeCard(room.hands[seat], room.handLevel),
-  }));
+  room.tribute = {
+    resisted: false,
+    banker,
+    follower,
+    pendingPayments: [...payers],
+    offers: [],
+    exchanges: [],
+    pendingReturns: [],
+  };
+  room.phase = "tributePay";
+  room.turn = payers[0];
+
+  // Bots pay tribute immediately; human payers choose explicitly.
+  for (const seat of [...room.tribute.pendingPayments]) {
+    if (room.seats[seat]?.bot) {
+      const card = highestTributeCard(room.hands[seat], room.handLevel);
+      if (card) applyTribute(room, seat, card.id);
+    }
+  }
+}
+
+function applyTribute(room, seat, cardId) {
+  if (room.phase !== "tributePay" || !room.tribute) {
+    return { error: "No tribute payment is pending." };
+  }
+  if (!room.tribute.pendingPayments.includes(seat)) {
+    return { error: "You do not need to give a tribute card." };
+  }
+  const card = room.hands[seat].find((c) => c.id === cardId);
+  if (!card) return { error: "That card is not in your hand." };
+  const legal = legalTributeCards(room.hands[seat], room.handLevel);
+  if (!legal.some((c) => c.id === card.id)) {
+    return { error: "Give your highest non-wild card as tribute." };
+  }
+  room.tribute.offers.push({ from: seat, cardId: card.id });
+  room.tribute.pendingPayments = room.tribute.pendingPayments.filter((s) => s !== seat);
+  if (room.tribute.pendingPayments.length === 0) {
+    finalizeTributePayments(room);
+  } else {
+    room.turn = room.tribute.pendingPayments[0];
+  }
+  return { ok: true };
+}
+
+function finalizeTributePayments(room) {
+  const { banker, follower } = room.tribute;
+  const offers = room.tribute.offers
+    .map((o) => ({
+      from: o.from,
+      card: room.hands[o.from].find((c) => c.id === o.cardId),
+    }))
+    .filter((o) => o.card);
 
   let assignments;
   if (offers.length === 1) {
@@ -347,6 +397,9 @@ function setupTribute(room) {
 
   room.tribute = {
     resisted: false,
+    banker,
+    follower,
+    pendingPayments: [],
     exchanges: assignments.map((ex) => ({
       from: ex.from,
       to: ex.to,
@@ -653,6 +706,20 @@ function endGame(room, playerId) {
 function viewFor(room, playerId) {
   const seat = findPlayerSeat(room, playerId);
   const you = seat === -1 ? null : seat;
+  let tributeEligibleIds = null;
+  if (
+    you != null &&
+    room.phase === "tributePay" &&
+    room.tribute?.pendingPayments?.includes(you)
+  ) {
+    tributeEligibleIds = legalTributeCards(room.hands[you], room.handLevel).map((c) => c.id);
+  } else if (
+    you != null &&
+    room.phase === "tributeReturn" &&
+    room.tribute?.pendingReturns?.includes(you)
+  ) {
+    tributeEligibleIds = legalReturnCards(room.hands[you], room.handLevel).map((c) => c.id);
+  }
   return {
     code: room.code,
     phase: room.phase,
@@ -666,9 +733,11 @@ function viewFor(room, playerId) {
     leader: room.leader,
     winnerTeam: room.winnerTeam,
     lastResult: room.lastResult,
+    tributeEligibleIds,
     tribute: room.tribute
       ? {
           resisted: room.tribute.resisted,
+          pendingPayments: room.tribute.pendingPayments || [],
           pendingReturns: room.tribute.pendingReturns || [],
           exchanges: (room.tribute.exchanges || []).map((ex) => ({
             from: ex.from,
@@ -722,6 +791,7 @@ module.exports = {
   startMatch,
   playCards,
   passTurn,
+  applyTribute,
   applyReturn,
   nextHand,
   endGame,

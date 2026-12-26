@@ -108,6 +108,13 @@ function computeNextBotAt(room, delayMs = BOT_FIRST_DELAY_MS) {
     return Date.now() + delayMs;
   }
   if (
+    room.phase === "tributePay" &&
+    room.tribute &&
+    (room.tribute.pendingPayments || []).some((seat) => room.seats[seat]?.bot)
+  ) {
+    return Date.now() + delayMs;
+  }
+  if (
     room.phase === "tributeReturn" &&
     room.tribute &&
     (room.tribute.pendingReturns || []).some((seat) => room.seats[seat]?.bot)
@@ -487,6 +494,10 @@ async function handleAction(meta, msg, { sourceWs = null, ip = "unknown" } = {})
     pass: (room) => {
       const seat = engine.findPlayerSeat(room, meta.playerId);
       return engine.passTurn(room, seat);
+    },
+    payTribute: (room) => {
+      const seat = engine.findPlayerSeat(room, meta.playerId);
+      return engine.applyTribute(room, seat, msg.cardId);
     },
     returnTribute: (room) => {
       const seat = engine.findPlayerSeat(room, meta.playerId);

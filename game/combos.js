@@ -508,10 +508,27 @@ function highestTributeCard(hand, level) {
   return eligible[0];
 }
 
+function legalTributeCards(hand, level) {
+  const nonWild = hand.filter((c) => !isWild(c, level));
+  const pool = nonWild.length ? nonWild : [...hand];
+  if (!pool.length) return [];
+  let best = -Infinity;
+  for (const c of pool) {
+    const val = tributeValue(c, level);
+    if (val > best) best = val;
+  }
+  return pool.filter((c) => tributeValue(c, level) === best);
+}
+
 function canReturnTribute(card, level) {
   if (isJoker(card)) return false;
   if (card.rank === level) return false;
   return card.rank <= 10;
+}
+
+function legalReturnCards(hand, level) {
+  const legal = hand.filter((c) => canReturnTribute(c, level));
+  return legal.length ? legal : [...hand];
 }
 
 function lowestReturnCard(hand, level) {
@@ -538,7 +555,9 @@ module.exports = {
   bombPower,
   isBombType,
   highestTributeCard,
+  legalTributeCards,
   canReturnTribute,
+  legalReturnCards,
   lowestReturnCard,
   chooseReturnCard,
   holdsBothRedJokers,

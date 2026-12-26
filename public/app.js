@@ -7,7 +7,6 @@ const tableError = document.getElementById("table-error");
 const state = {
   token: localStorage.getItem("guandan-token") || null,
   name: localStorage.getItem("guandan-name") || "",
-  chosenTeam: Number(localStorage.getItem("guandan-team")) === 1 ? 1 : 0,
   ws: null,
   transport: null,
   ready: false,
@@ -65,9 +64,6 @@ function applyStaticTranslations() {
   document.getElementById("lobby-lede").textContent = t("lede");
   document.getElementById("lbl-your-name").textContent = t("yourName");
   document.getElementById("name").placeholder = t("namePlaceholder");
-  document.getElementById("lbl-choose-team").textContent = t("chooseTeam");
-  document.getElementById("pick-team-0").textContent = t("team1");
-  document.getElementById("pick-team-1").textContent = t("team2");
   document.getElementById("create").textContent = t("createTable");
   document.getElementById("code").placeholder = t("codePlaceholder");
   document.getElementById("join").textContent = t("joinTable");
@@ -85,17 +81,6 @@ function applyStaticTranslations() {
   if (!state.view) {
     document.getElementById("play").textContent = t("playBtn");
   }
-}
-
-function setChosenTeam(team) {
-  state.chosenTeam = team === 1 ? 1 : 0;
-  localStorage.setItem("guandan-team", String(state.chosenTeam));
-  const b0 = document.getElementById("pick-team-0");
-  const b1 = document.getElementById("pick-team-1");
-  b0.classList.toggle("active", state.chosenTeam === 0);
-  b0.setAttribute("aria-pressed", String(state.chosenTeam === 0));
-  b1.classList.toggle("active", state.chosenTeam === 1);
-  b1.setAttribute("aria-pressed", String(state.chosenTeam === 1));
 }
 
 function showError(el, message) {
@@ -473,14 +458,11 @@ function whenReady(fn) {
   }, 50);
 }
 
-document.getElementById("pick-team-0").onclick = () => setChosenTeam(0);
-document.getElementById("pick-team-1").onclick = () => setChosenTeam(1);
-
 document.getElementById("create").onclick = () => {
   const name = currentName();
   showNotice("");
   whenReady(() => {
-    send({ type: "create", name, team: state.chosenTeam });
+    send({ type: "create", name });
   });
 };
 document.getElementById("join").onclick = () => {
@@ -488,11 +470,16 @@ document.getElementById("join").onclick = () => {
   const code = document.getElementById("code").value.trim().toUpperCase();
   showNotice("");
   whenReady(() => {
-    send({ type: "join", code, name, team: state.chosenTeam });
+    send({ type: "join", code, name });
   });
 };
 document.getElementById("play").onclick = () => {
   const view = state.view;
+  if (view?.phase === "tributePay") {
+    const [cardId] = [...state.selected];
+    send({ type: "payTribute", cardId });
+    return;
+  }
   if (view?.phase === "tributeReturn") {
     const [cardId] = [...state.selected];
     send({ type: "returnTribute", cardId });
@@ -517,11 +504,15 @@ function seatEl(view, absoluteSeat) {
   ][rel];
 }
 
-function cardNode(card, { small = false, selected = false } = {}) {
+function cardNode(card, { small = false, selected = false, disabled = false, eligible = false } = {}) {
   const el = document.createElement("button");
   el.type = "button";
-  el.className = `card${card.red ? " red" : ""}${isJokerCard(card) ? " joker" : ""}${small ? " small" : ""}${selected ? " selected" : ""}`;
+  el.className = `card${card.red ? " red" : ""}${isJokerCard(card) ? " joker" : ""}${small ? " small" : ""}${selected ? " selected" : ""}${disabled ? " tribute-disabled" : ""}${eligible ? " tribute-eligible" : ""}`;
   el.dataset.id = card.id;
+  if (disabled) {
+    el.disabled = true;
+    el.setAttribute("aria-disabled", "true");
+  }
   el.innerHTML = cardFaceHtml(card);
   el.title = card.label;
   el.setAttribute("aria-label", card.label);
@@ -612,7 +603,9 @@ function renderCenter(view) {
     renderLobbyTeams(view, plays);
     return;
   }
-  if (view.phase === "tributeReturn") {
+  if (view.phase === "tributePay") {
+    label.textContent = t("tributePayCenter");
+  } else if (view.phase === "tributeReturn") {
     label.textContent = t("tributeCenter");
   } else if (view.trick?.current) {
     label.textContent = tCombo(view.trick.current, view.handLevel);
@@ -720,9 +713,24 @@ function renderHand() {
   hand.innerHTML = "";
   const view = state.view;
   if (!view) return;
+  const eligibleSet = Array.isArray(view.tributeEligibleIds)
+    ? new Set(view.tributeEligibleIds)
+    : null;
+  const singlePickMode = Boolean(eligibleSet);
+
   orderedHand(view).forEach((card) => {
-    const node = cardNode(card, { selected: state.selected.has(card.id) });
+    const disabled = Boolean(eligibleSet && !eligibleSet.has(card.id));
+    const eligible = Boolean(eligibleSet && eligibleSet.has(card.id));
+    const node = cardNode(card, {
+      selected: !disabled && state.selected.has(card.id),
+      disabled,
+      eligible,
+    });
     node.draggable = false;
+    if (disabled) {
+      hand.appendChild(node);
+      return;
+    }
     node.addEventListener("pointerdown", (event) => {
       if (event.button !== 0) return;
       drag = { id: card.id, card, startX: event.clientX, startY: event.clientY, moved: false };
@@ -766,8 +774,16 @@ function renderHand() {
         updateActions();
         return;
       }
-      if (state.selected.has(card.id)) state.selected.delete(card.id);
-      else state.selected.add(card.id);
+      if (singlePickMode) {
+        if (state.selected.has(card.id)) state.selected.clear();
+        else {
+          state.selected.clear();
+          state.selected.add(card.id);
+        }
+      } else {
+        if (state.selected.has(card.id)) state.selected.delete(card.id);
+        else state.selected.add(card.id);
+      }
       renderHand();
       updateActions();
     });
@@ -778,6 +794,7 @@ function renderHand() {
 function localizedPhase(phase) {
   if (phase === "lobby") return t("phaseLobby");
   if (phase === "playing") return t("phasePlaying");
+  if (phase === "tributePay") return t("phaseTributePay");
   if (phase === "tributeReturn") return t("phaseTributeReturn");
   if (phase === "handOver") return t("phaseHandOver");
   if (phase === "matchOver") return t("phaseMatchOver");
@@ -802,8 +819,14 @@ function render() {
   const playing = view.phase === "playing";
   let status = "";
   if (view.phase === "lobby") status = t("statusLobby");
-  else if (view.phase === "tributeReturn" && view.tribute?.pendingReturns?.includes(view.you)) {
+  else if (view.phase === "tributePay" && view.tribute?.pendingPayments?.includes(view.you)) {
+    status = t("statusTributePay");
+  } else if (view.phase === "tributePay") {
+    status = t("statusTributeWait");
+  } else if (view.phase === "tributeReturn" && view.tribute?.pendingReturns?.includes(view.you)) {
     status = t("statusTributeReturn");
+  } else if (view.phase === "tributeReturn") {
+    status = t("statusTributeWait");
   } else if (playing && myTurn) status = t("statusYourTurn");
   else if (playing) status = t("statusOtherTurn", { name: view.seats[view.turn]?.name || t("namePlaceholder") });
   else if (view.phase === "handOver") {
@@ -835,12 +858,16 @@ function updateActions() {
   const isHost = Boolean(view.isHost);
   const myTurn = view.you != null && view.turn === view.you;
   const playing = view.phase === "playing";
+  const paying = view.phase === "tributePay" && view.tribute?.pendingPayments?.includes(view.you);
   const returning = view.phase === "tributeReturn" && view.tribute?.pendingReturns?.includes(view.you);
   document.getElementById("play").disabled = !(
     (playing && myTurn && state.selected.size) ||
+    (paying && state.selected.size === 1) ||
     (returning && state.selected.size === 1)
   );
-  document.getElementById("play").textContent = returning ? t("returnCardBtn") : t("playBtn");
+  if (paying) document.getElementById("play").textContent = t("giveTributeBtn");
+  else if (returning) document.getElementById("play").textContent = t("returnCardBtn");
+  else document.getElementById("play").textContent = t("playBtn");
   document.getElementById("pass").disabled = !(playing && myTurn && view.trick?.current);
   document.getElementById("hint").disabled = !(playing && myTurn);
   document.getElementById("start").hidden = !(view.phase === "lobby" && isHost);
@@ -857,6 +884,5 @@ function escapeHtml(text) {
 }
 
 populateLangSelectors();
-setChosenTeam(state.chosenTeam);
 applyStaticTranslations();
 connect();

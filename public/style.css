@@ -71,26 +71,6 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 h1 { font-size: 3rem; margin: 0.35rem 0 0.6rem; }
 .lede { color: #d7cbb3; }
 label, .join { display: grid; gap: 0.4rem; margin: 1rem 0; }
-.team-picker-wrap { display: grid; gap: 0.45rem; margin: 1rem 0; }
-.field-label { font-size: 0.95rem; }
-.team-picker {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0.55rem;
-}
-.team-choice {
-  border-radius: 14px;
-  border: 1px solid #3d6b5b;
-  background: #08241c;
-  color: var(--cream);
-  padding: 0.65rem 0.8rem;
-  font-weight: 600;
-}
-.team-choice.active {
-  background: rgba(226, 182, 87, 0.2);
-  border-color: var(--gold);
-  color: var(--gold);
-}
 input {
   min-width: 0;
   width: 100%;
@@ -258,6 +238,13 @@ details { margin-top: 1.2rem; color: #d7cbb3; }
   pointer-events: none;
 }
 .card.red { color: var(--red); }
+.card.tribute-eligible { outline: 2px solid rgba(226, 182, 87, 0.7); }
+.card.tribute-disabled {
+  filter: grayscale(1) brightness(0.68);
+  opacity: 0.42;
+  cursor: not-allowed;
+  box-shadow: none;
+}
 .card.selected { transform: translateY(-12px); outline: 2px solid var(--gold); }
 .card.held {
   transform: translateY(-16px) scale(1.06);

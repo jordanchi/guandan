@@ -1,6 +1,6 @@
 "use strict";
 
-const { suggestPlay, chooseReturnCard } = require("./combos");
+const { suggestPlay, highestTributeCard, chooseReturnCard } = require("./combos");
 const { partnerOf, teamOf, nextSeat } = require("./cards");
 
 function partnerIsWinning(room, seat) {
@@ -47,6 +47,14 @@ function tableContext(room, seat) {
 }
 
 function stepBot(room, engine) {
+  if (room.phase === "tributePay" && room.tribute) {
+    const pending = (room.tribute.pendingPayments || []).find((s) => room.seats[s]?.bot);
+    if (pending == null) return false;
+    const card = highestTributeCard(room.hands[pending], room.handLevel);
+    if (!card) return false;
+    engine.applyTribute(room, pending, card.id);
+    return true;
+  }
   if (room.phase === "tributeReturn" && room.tribute) {
     const pending = room.tribute.pendingReturns.find((s) => room.seats[s]?.bot);
     if (pending == null) return false;
