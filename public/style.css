@@ -254,36 +254,46 @@ details { margin-top: 1.2rem; color: #d7cbb3; }
   z-index: 2;
 }
 .card.dragging { opacity: 0.22; }
-.hand.reordering .card:not(.dragging):not(.drop-target) {
-  opacity: 0.55;
+.hand.reordering .card:not(.dragging) {
+  transition: transform 0.12s ease;
 }
-.card.drop-target {
-  transform: translateY(-10px) scale(1.08);
-  outline: 4px solid #fff8dc;
-  background: #fff4c8;
-  --card-face: #fff4c8;
-  box-shadow: 0 0 0 8px #e2b657, 0 0 0 12px rgba(255, 248, 220, 0.55), 0 16px 24px rgba(0, 0, 0, 0.45);
+.card.drop-before {
+  transform: translateX(6px);
   z-index: 4;
-  opacity: 1;
 }
-.card.drop-target::after {
-  content: "⇄";
+.card.drop-after {
+  transform: translateX(-6px);
+  z-index: 4;
+}
+.card.drop-left-neighbor {
+  transform: translateX(-6px);
+}
+.card.drop-right-neighbor {
+  transform: translateX(6px);
+}
+.card.selected.drop-before,
+.card.selected.drop-right-neighbor {
+  transform: translate(6px, -12px);
+}
+.card.selected.drop-after,
+.card.selected.drop-left-neighbor {
+  transform: translate(-6px, -12px);
+}
+.card.drop-before::before,
+.card.drop-after::after {
+  content: "";
   position: absolute;
-  right: -0.7rem;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 1.7rem;
-  height: 1.7rem;
+  top: -6px;
+  bottom: -6px;
+  width: 5px;
   border-radius: 999px;
   background: var(--gold);
-  color: #2a2108;
-  font-size: 1.05rem;
-  line-height: 1.7rem;
-  text-align: center;
-  font-weight: 800;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
-  z-index: 5;
+  box-shadow: 0 0 12px rgba(226, 182, 87, 0.95), 0 0 0 2px rgba(255, 248, 220, 0.75);
+  z-index: 6;
+  pointer-events: none;
 }
+.card.drop-before::before { left: -9px; }
+.card.drop-after::after { right: -9px; }
 .drag-ghost[hidden] { display: none; }
 .drag-ghost {
   position: fixed;

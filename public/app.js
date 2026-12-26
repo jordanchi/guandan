@@ -74,6 +74,7 @@ function applyStaticTranslations() {
   document.getElementById("lbl-team-2").textContent = t("team2");
   document.getElementById("lbl-hand-level").textContent = t("levelLabel");
   document.getElementById("end-game").textContent = t("endGame");
+  document.getElementById("deselect").textContent = t("deselectBtn");
   document.getElementById("hint").textContent = t("hintBtn");
   document.getElementById("pass").textContent = t("passBtn");
   document.getElementById("start").textContent = t("startMatchBtn");
@@ -487,6 +488,12 @@ document.getElementById("play").onclick = () => {
   }
   send({ type: "play", cardIds: [...state.selected] });
 };
+document.getElementById("deselect").onclick = () => {
+  state.selected.clear();
+  showError(tableError, "");
+  renderHand();
+  updateActions();
+};
 document.getElementById("pass").onclick = () => send({ type: "pass" });
 document.getElementById("hint").onclick = () => send({ type: "hint" });
 document.getElementById("start").onclick = () => send({ type: "start", fillEmpty: true });
@@ -671,18 +678,23 @@ function orderedHand(view) {
   return state.handOrder.map((id) => byId.get(id)).filter(Boolean);
 }
 
-function swapCards(fromId, toId) {
-  if (!fromId || !toId || fromId === toId) return;
+function moveCardToIndex(fromId, insertIndex) {
+  if (!fromId || insertIndex == null) return;
   const from = state.handOrder.indexOf(fromId);
-  const to = state.handOrder.indexOf(toId);
-  if (from < 0 || to < 0) return;
-  state.handOrder[from] = toId;
-  state.handOrder[to] = fromId;
+  if (from < 0) return;
+  if (insertIndex === from || insertIndex === from + 1) return;
+  const [movedCard] = state.handOrder.splice(from, 1);
+  const adjusted = insertIndex > from ? insertIndex - 1 : insertIndex;
+  state.handOrder.splice(adjusted, 0, movedCard);
   if (state.handOrderKey) localStorage.setItem(state.handOrderKey, JSON.stringify(state.handOrder));
 }
 
 function clearDropTargets() {
-  document.querySelectorAll("#hand .card.drop-target").forEach((node) => node.classList.remove("drop-target"));
+  document
+    .querySelectorAll("#hand .card.drop-before, #hand .card.drop-after, #hand .card.drop-left-neighbor, #hand .card.drop-right-neighbor")
+    .forEach((node) =>
+      node.classList.remove("drop-before", "drop-after", "drop-left-neighbor", "drop-right-neighbor")
+    );
 }
 
 function showGhost(card, x, y) {
@@ -699,13 +711,86 @@ function hideGhost() {
   ghost.hidden = true;
 }
 
-function cardUnderPointer(x, y, exceptId) {
-  const ghost = document.getElementById("drag-ghost");
-  ghost.style.visibility = "hidden";
-  const target = document.elementFromPoint(x, y)?.closest("#hand .card");
-  ghost.style.visibility = "";
-  if (!target || target.dataset.id === exceptId) return null;
-  return target;
+function snapshotHandRects() {
+  return [...document.querySelectorAll("#hand .card")].map((node, index) => {
+    const r = node.getBoundingClientRect();
+    return {
+      node,
+      index,
+      id: node.dataset.id,
+      left: r.left,
+      right: r.right,
+      top: r.top,
+      bottom: r.bottom,
+      midX: (r.left + r.right) / 2,
+      midY: (r.top + r.bottom) / 2,
+    };
+  });
+}
+
+function computeDropSlot(x, y, fromId, rects) {
+  if (!rects || !rects.length) return null;
+  const fromIndex = state.handOrder.indexOf(fromId);
+  if (fromIndex < 0) return null;
+
+  // Group cards into visual rows (for wrapped multi-row hands).
+  const rows = [];
+  for (const item of rects) {
+    let row = rows.find((r) => Math.abs(r.midY - item.midY) < 24);
+    if (!row) {
+      row = { midY: item.midY, items: [] };
+      rows.push(row);
+    }
+    row.items.push(item);
+  }
+  rows.sort((a, b) => a.midY - b.midY);
+
+  let bestRow = rows[0];
+  let bestDist = Math.abs(y - bestRow.midY);
+  for (const row of rows) {
+    const dist = Math.abs(y - row.midY);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestRow = row;
+    }
+  }
+  if (bestDist > 140) return null;
+
+  const items = bestRow.items.slice().sort((a, b) => a.left - b.left);
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (x < item.midX) {
+      const insertIndex = item.index;
+      if (insertIndex === fromIndex || insertIndex === fromIndex + 1) return null;
+      return {
+        insertIndex,
+        anchorNode: item.node,
+        side: "before",
+        neighborNode: i > 0 ? items[i - 1].node : null,
+      };
+    }
+  }
+
+  const last = items[items.length - 1];
+  const insertIndex = last.index + 1;
+  if (insertIndex === fromIndex || insertIndex === fromIndex + 1) return null;
+  return {
+    insertIndex,
+    anchorNode: last.node,
+    side: "after",
+    neighborNode: null,
+  };
+}
+
+function applyDropIndicator(slot) {
+  clearDropTargets();
+  if (!slot) return;
+  if (slot.side === "before") {
+    slot.anchorNode.classList.add("drop-before");
+    if (slot.neighborNode) slot.neighborNode.classList.add("drop-left-neighbor");
+  } else {
+    slot.anchorNode.classList.add("drop-after");
+  }
 }
 
 function renderHand() {
@@ -733,7 +818,15 @@ function renderHand() {
     }
     node.addEventListener("pointerdown", (event) => {
       if (event.button !== 0) return;
-      drag = { id: card.id, card, startX: event.clientX, startY: event.clientY, moved: false };
+      drag = {
+        id: card.id,
+        card,
+        startX: event.clientX,
+        startY: event.clientY,
+        moved: false,
+        rects: null,
+        slot: null,
+      };
       node.classList.add("held");
       node.setPointerCapture(event.pointerId);
     });
@@ -741,14 +834,14 @@ function renderHand() {
       if (!drag || drag.id !== card.id) return;
       if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) > 8) {
         drag.moved = true;
+        drag.rects = snapshotHandRects();
         node.classList.add("dragging");
       }
       if (!drag.moved) return;
       document.getElementById("hand").classList.add("reordering");
       showGhost(card, event.clientX, event.clientY);
-      clearDropTargets();
-      const target = cardUnderPointer(event.clientX, event.clientY, card.id);
-      if (target) target.classList.add("drop-target");
+      drag.slot = computeDropSlot(event.clientX, event.clientY, card.id, drag.rects);
+      applyDropIndicator(drag.slot);
     });
     node.addEventListener("pointercancel", () => {
       if (!drag || drag.id !== card.id) return;
@@ -762,14 +855,14 @@ function renderHand() {
       if (!drag || drag.id !== card.id) return;
       const moved = drag.moved;
       const fromId = drag.id;
+      const slot = moved ? computeDropSlot(event.clientX, event.clientY, fromId, drag.rects) : null;
       drag = null;
       hideGhost();
       clearDropTargets();
       document.getElementById("hand").classList.remove("reordering");
       node.classList.remove("held", "dragging");
       if (moved) {
-        const target = cardUnderPointer(event.clientX, event.clientY, fromId);
-        if (target?.dataset.id) swapCards(fromId, target.dataset.id);
+        if (slot) moveCardToIndex(fromId, slot.insertIndex);
         renderHand();
         updateActions();
         return;
@@ -868,6 +961,7 @@ function updateActions() {
   if (paying) document.getElementById("play").textContent = t("giveTributeBtn");
   else if (returning) document.getElementById("play").textContent = t("returnCardBtn");
   else document.getElementById("play").textContent = t("playBtn");
+  document.getElementById("deselect").disabled = state.selected.size === 0;
   document.getElementById("pass").disabled = !(playing && myTurn && view.trick?.current);
   document.getElementById("hint").disabled = !(playing && myTurn);
   document.getElementById("start").hidden = !(view.phase === "lobby" && isHost);
