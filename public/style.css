@@ -126,18 +126,26 @@ details { margin-top: 1.2rem; color: #d7cbb3; }
 }
 .card {
   position: relative;
-  width: 62px;
-  height: 88px;
+  width: 52px;
+  height: 74px;
   border-radius: 8px;
   background: var(--card);
   color: var(--ink);
-  border: 0;
-  padding: 0;
+  border: 1px solid #d9d0c1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 0.3rem;
+  font-weight: 700;
   overflow: visible;
   box-shadow: 0 2px 0 #cfc3ae;
   cursor: pointer;
   user-select: none;
   touch-action: none;
+}
+.card.joker {
+  border: 0;
+  padding: 0;
 }
 .card .face {
   display: block;
@@ -163,6 +171,7 @@ details { margin-top: 1.2rem; color: #d7cbb3; }
   transform: translateY(-10px) scale(1.08);
   outline: 4px solid #fff8dc;
   background: #fff4c8;
+  --card-face: #fff4c8;
   box-shadow: 0 0 0 8px #e2b657, 0 0 0 12px rgba(255, 248, 220, 0.55), 0 16px 24px rgba(0, 0, 0, 0.45);
   z-index: 4;
   opacity: 1;
@@ -209,7 +218,8 @@ details { margin-top: 1.2rem; color: #d7cbb3; }
   transform: rotate(-28deg);
   filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.35));
 }
-.card.small { width: 48px; height: 68px; cursor: default; }
+.card.small { width: 40px; height: 58px; font-size: 0.8rem; cursor: default; }
+.card .suit { font-size: 1.1rem; }
 .pass-chip {
   padding: 0.3rem 0.6rem;
   border-radius: 999px;
@@ -229,6 +239,5 @@ details { margin-top: 1.2rem; color: #d7cbb3; }
   .felt { min-height: 520px; }
   .center { inset: 120px 20px 150px; }
   .west, .east { width: 120px; }
-  .card { width: 50px; height: 72px; }
-  .card.small { width: 42px; height: 60px; }
+  .card { width: 44px; height: 64px; }
 }

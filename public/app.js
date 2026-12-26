@@ -224,7 +224,7 @@ function seatEl(view, absoluteSeat) {
 function cardNode(card, { small = false, selected = false } = {}) {
   const el = document.createElement("button");
   el.type = "button";
-  el.className = `card${card.red ? " red" : ""}${small ? " small" : ""}${selected ? " selected" : ""}`;
+  el.className = `card${card.red ? " red" : ""}${isJokerCard(card) ? " joker" : ""}${small ? " small" : ""}${selected ? " selected" : ""}`;
   el.dataset.id = card.id;
   el.innerHTML = cardFaceHtml(card);
   el.title = card.label;
@@ -335,7 +335,7 @@ function clearDropTargets() {
 function showGhost(card, x, y) {
   const ghost = document.getElementById("drag-ghost");
   ghost.hidden = false;
-  ghost.className = `card drag-ghost${card.red ? " red" : ""}`;
+  ghost.className = `card drag-ghost${card.red ? " red" : ""}${isJokerCard(card) ? " joker" : ""}`;
   ghost.innerHTML = cardFaceHtml(card);
   ghost.style.left = `${x}px`;
   ghost.style.top = `${y}px`;
