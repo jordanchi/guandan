@@ -5,10 +5,9 @@ const lobbyNotice = document.getElementById("lobby-notice");
 const tableError = document.getElementById("table-error");
 
 const state = {
-  playerId: localStorage.getItem("guandan-id") || crypto.randomUUID(),
+  token: localStorage.getItem("guandan-token") || null,
   name: localStorage.getItem("guandan-name") || "",
   ws: null,
-  token: null,
   transport: null,
   ready: false,
   roomCode: null,
@@ -26,7 +25,6 @@ const state = {
 };
 let drag = null;
 
-localStorage.setItem("guandan-id", state.playerId);
 document.getElementById("name").value = state.name;
 
 function showError(el, message) {
@@ -37,6 +35,18 @@ function showError(el, message) {
 function showNotice(message) {
   lobbyNotice.hidden = !message;
   lobbyNotice.textContent = message || "";
+}
+
+function saveToken(token) {
+  state.token = token || null;
+  if (token) localStorage.setItem("guandan-token", token);
+  else localStorage.removeItem("guandan-token");
+}
+
+function authHeaders(extra = {}) {
+  const headers = { ...extra };
+  if (state.token) headers.Authorization = `Bearer ${state.token}`;
+  return headers;
 }
 
 function returnToHome(notice) {
@@ -61,9 +71,7 @@ function returnToHome(notice) {
 function onServerMessage(msg) {
   if (!msg || typeof msg !== "object") return;
   if (msg.type === "hello") {
-    state.playerId = msg.playerId;
     state.ready = true;
-    localStorage.setItem("guandan-id", msg.playerId);
   } else if (msg.type === "state") {
     const next = msg.state;
     const incomingVersion = Number(msg.version) || 0;
@@ -127,8 +135,26 @@ function onServerMessage(msg) {
   }
 }
 
+async function ensureSession(forceFresh = false) {
+  if (forceFresh) saveToken(null);
+  const res = await fetch("/api/connect", {
+    method: "POST",
+    headers: authHeaders({ "content-type": "application/json" }),
+    body: JSON.stringify({ name: currentName() }),
+  });
+  if (!res.ok) throw new Error("connect failed");
+  const data = await res.json();
+  saveToken(data.token);
+  (data.messages || []).forEach(onServerMessage);
+  return data.token;
+}
+
 function connectWebSocket() {
   return new Promise((resolve) => {
+    if (!state.token) {
+      resolve(false);
+      return;
+    }
     const proto = location.protocol === "https:" ? "wss" : "ws";
     let settled = false;
     let ws;
@@ -145,13 +171,20 @@ function connectWebSocket() {
       resolve(false);
     }, 1500);
     ws.addEventListener("open", () => {
-      ws.send(JSON.stringify({ type: "hello", playerId: state.playerId, name: currentName() }));
+      ws.send(JSON.stringify({ type: "auth", token: state.token, name: currentName() }));
     });
     ws.addEventListener("message", (event) => {
       let msg;
       try {
         msg = JSON.parse(event.data);
       } catch {
+        return;
+      }
+      if (!settled && msg.type === "error" && msg.message === "Unauthorized.") {
+        settled = true;
+        clearTimeout(timer);
+        try { ws.close(); } catch {}
+        resolve(false);
         return;
       }
       onServerMessage(msg);
@@ -181,23 +214,12 @@ function connectWebSocket() {
   });
 }
 
-async function connectHttp() {
-  const res = await fetch("/api/connect", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      playerId: state.playerId,
-      name: currentName(),
-      roomCode: state.roomCode || undefined,
-    }),
-  });
-  if (!res.ok) throw new Error("connect failed");
-  const data = await res.json();
-  state.token = data.token;
+async function connectHttp(forceFresh = false) {
+  await ensureSession(forceFresh);
   state.transport = "http";
+  state.ready = true;
   state.reconnecting = false;
   state.pollFailures = 0;
-  (data.messages || []).forEach(onServerMessage);
   schedulePoll(450);
 }
 
@@ -209,6 +231,7 @@ async function recoverConnection() {
   let delay = 500;
   while (state.reconnecting) {
     try {
+      await ensureSession();
       const wsOk = await connectWebSocket();
       if (!wsOk) await connectHttp();
       state.reconnecting = false;
@@ -240,16 +263,17 @@ function schedulePoll(delayMs = 450) {
 async function runPollOnce() {
   if (state.transport !== "http" || !state.roomCode || state.pollInFlight) return;
   state.pollInFlight = true;
-  const activeCode = state.roomCode;
   try {
     if (!state.token) await connectHttp();
     const params = new URLSearchParams({
-      token: state.token || "",
       since: String(state.roomVersion || 0),
     });
-    const res = await fetch(`/api/poll?${params.toString()}`, { cache: "no-store" });
+    const res = await fetch(`/api/poll?${params.toString()}`, {
+      cache: "no-store",
+      headers: authHeaders(),
+    });
     if (res.status === 401) {
-      await connectHttp();
+      await connectHttp(true);
       if (state.roomCode) {
         await postHttpMessage({ type: "join", code: state.roomCode, name: currentName() }, false);
       }
@@ -285,14 +309,17 @@ function rejoinSavedRoom() {
 }
 
 async function connect() {
+  try {
+    await ensureSession();
+  } catch {
+    showError(lobbyError, "Could not connect to the table server.");
+    return;
+  }
   const wsOk = await connectWebSocket();
   if (!wsOk) {
-    try {
-      await connectHttp();
-    } catch {
-      showError(lobbyError, "Could not connect to the table server.");
-      return;
-    }
+    state.transport = "http";
+    state.ready = true;
+    schedulePoll(450);
   }
   rejoinSavedRoom();
 }
@@ -308,14 +335,11 @@ async function postHttpMessage(payload, allowRetry = true) {
   if (!state.token) await connectHttp();
   const res = await fetch("/api/message", {
     method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      token: state.token,
-      message: payload,
-    }),
+    headers: authHeaders({ "content-type": "application/json" }),
+    body: JSON.stringify({ message: payload }),
   });
   if (res.status === 401 && allowRetry) {
-    await connectHttp();
+    await connectHttp(true);
     if (state.roomCode && payload.type !== "create" && payload.type !== "join") {
       await postHttpMessage({ type: "join", code: state.roomCode, name: currentName() }, false);
     }
@@ -323,7 +347,6 @@ async function postHttpMessage(payload, allowRetry = true) {
   }
   if (!res.ok) throw new Error(`message ${res.status}`);
   const data = await res.json();
-  if (data.token) state.token = data.token;
   (data.messages || []).forEach(onServerMessage);
 }
 
@@ -482,7 +505,7 @@ function renderCenter(view) {
 }
 
 function orderStorageKey(view) {
-  return `guandan-hand-order:${view.code}:${view.handNumber}:${state.playerId}`;
+  return `guandan-hand-order:${view.code}:${view.handNumber}:${view.you ?? 0}`;
 }
 
 function syncHandOrder(view) {
@@ -657,7 +680,7 @@ function render() {
 function updateActions() {
   const view = state.view;
   if (!view) return;
-  const isHost = view.hostId === state.playerId;
+  const isHost = Boolean(view.isHost);
   const myTurn = view.you != null && view.turn === view.you;
   const playing = view.phase === "playing";
   const returning = view.phase === "tributeReturn" && view.tribute?.pendingReturns?.includes(view.you);

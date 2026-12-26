@@ -1,5 +1,6 @@
 "use strict";
 
+const crypto = require("crypto");
 const {
   dealHands,
   sortHand,
@@ -121,7 +122,7 @@ function fillBots(room) {
   for (let i = 0; i < 4; i++) {
     if (!room.seats[i]) {
       room.seats[i] = {
-        id: `bot-${room.code}-${i}`,
+        id: `bot-${crypto.randomBytes(12).toString("hex")}`,
         name: botNames[i],
         bot: true,
         connected: true,
@@ -550,7 +551,7 @@ function viewFor(room, playerId) {
     code: room.code,
     phase: room.phase,
     you,
-    hostId: room.hostId,
+    isHost: Boolean(room.hostId && room.hostId === playerId),
     handLevel: room.handLevel,
     handLevelLabel: levelLabel(room.handLevel),
     handNumber: room.handNumber,

@@ -15,8 +15,15 @@ const HOST = process.env.HOST || "0.0.0.0";
 const BOT_FIRST_DELAY_MS = 400;
 const BOT_STEP_DELAY_MS = 500;
 const STALE_TTL_HOURS = 24;
+const MAX_ACTIVE_ROOMS = 500;
+const MAX_ROOMS_PER_HOST = 3;
+const MAX_SESSIONS = 10000;
+const RATE_WINDOW_MS = 10 * 60 * 1000;
+const MAX_ROOMS_PER_IP = 15;
+const MAX_CONNECTS_PER_IP = 60;
 
 const app = express();
+app.set("trust proxy", 1);
 app.use(express.json({ limit: "16kb" }));
 app.use(express.static(path.join(__dirname, "public")));
 
@@ -33,16 +40,43 @@ app.get("/health", async (_req, res) => {
 });
 
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server, path: "/ws" });
+const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 16 * 1024 });
 
 const sockets = new Map();
 const localBotTimers = new Map();
+const rateBuckets = new Map();
+
+function checkRateLimit(bucket, key, limit) {
+  const now = Date.now();
+  const id = `${bucket}:${key || "unknown"}`;
+  let entry = rateBuckets.get(id);
+  if (!entry || now >= entry.resetAt) {
+    entry = { count: 0, resetAt: now + RATE_WINDOW_MS };
+    rateBuckets.set(id, entry);
+  }
+  if (entry.count >= limit) return false;
+  entry.count += 1;
+  return true;
+}
+
+function clientIp(req) {
+  return String(req.ip || req.socket?.remoteAddress || "unknown").slice(0, 64);
+}
+
+function extractHeaderToken(req) {
+  const auth = String(req.get("authorization") || "").trim();
+  if (auth.toLowerCase().startsWith("bearer ")) {
+    return auth.slice(7).trim();
+  }
+  const headerToken = String(req.get("x-session-token") || "").trim();
+  return headerToken || "";
+}
 
 function randomCode() {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   let code = "";
   for (let i = 0; i < 4; i++) {
-    code += alphabet[Math.floor(Math.random() * alphabet.length)];
+    code += alphabet[crypto.randomInt(alphabet.length)];
   }
   return code;
 }
@@ -52,13 +86,6 @@ function cleanCode(code) {
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, "")
     .slice(0, 8);
-}
-
-function cleanPlayerId(playerId) {
-  const clean = String(playerId || "")
-    .replace(/[^\w\-]/g, "")
-    .slice(0, 64);
-  return clean || `p-${crypto.randomBytes(6).toString("hex")}`;
 }
 
 function cleanName(name) {
@@ -93,7 +120,7 @@ function sendWs(ws, payload) {
 function broadcastWs(room, version, excludeWs = null) {
   for (const [ws, meta] of sockets) {
     if (ws === excludeWs) continue;
-    if (meta.roomCode !== room.code) continue;
+    if (!meta.authenticated || meta.roomCode !== room.code) continue;
     if (room.phase === "ended") {
       meta.roomCode = null;
       sendWs(ws, { type: "ended", message: "The host ended the game." });
@@ -136,7 +163,6 @@ async function upsertSession(token, meta) {
     `insert into guandan_sessions (token, player_id, name, room_code, last_seen)
      values ($1, $2, $3, $4, now())
      on conflict (token) do update set
-       player_id = excluded.player_id,
        name = excluded.name,
        room_code = excluded.room_code,
        last_seen = now()`,
@@ -146,7 +172,7 @@ async function upsertSession(token, meta) {
 
 async function loadSession(token) {
   const cleanToken = String(token || "").trim();
-  if (!cleanToken) return null;
+  if (!cleanToken || cleanToken.length < 32 || cleanToken.length > 128) return null;
   const rows = await sql(
     `update guandan_sessions
        set last_seen = now()
@@ -165,7 +191,39 @@ async function loadSession(token) {
   };
 }
 
-async function createPersistedRoom(meta) {
+async function createPersistedRoom(meta, ip) {
+  if (!checkRateLimit("create-room", ip, MAX_ROOMS_PER_IP)) {
+    return { error: "Too many tables created recently. Please wait a moment." };
+  }
+
+  const counts = await sql(
+    `select
+       count(*) filter (where (state->>'phase') is distinct from 'ended')::int as active_total,
+       count(*) filter (
+         where (state->>'phase') is distinct from 'ended'
+           and state->>'hostId' = $1
+       )::int as host_active
+     from guandan_rooms`,
+    [meta.playerId]
+  );
+  let activeTotal = counts[0]?.active_total ?? 0;
+  const hostActive = counts[0]?.host_active ?? 0;
+
+  if (activeTotal >= MAX_ACTIVE_ROOMS) {
+    await pruneStaleRecords();
+    const recheck = await sql(
+      "select count(*)::int as active_total from guandan_rooms where (state->>'phase') is distinct from 'ended'"
+    );
+    activeTotal = recheck[0]?.active_total ?? 0;
+    if (activeTotal >= MAX_ACTIVE_ROOMS) {
+      return { error: "The server is at table capacity. Please try again shortly." };
+    }
+  }
+
+  if (hostActive >= MAX_ROOMS_PER_HOST) {
+    return { error: "You already have active tables open. End one before creating another." };
+  }
+
   for (let attempt = 0; attempt < 8; attempt++) {
     const code = randomCode();
     const room = engine.createRoom(code);
@@ -294,19 +352,19 @@ async function maybeAdvanceBot(code) {
   return outcome;
 }
 
-async function handleAction(meta, msg, sourceWs = null) {
+async function handleAction(meta, msg, { sourceWs = null, ip = "unknown" } = {}) {
   if (!msg || typeof msg !== "object") {
     return [{ type: "error", message: "Bad message." }];
   }
 
-  if (msg.type === "hello") {
-    meta.playerId = cleanPlayerId(msg.playerId);
-    meta.name = cleanName(msg.name);
-    return [{ type: "hello", playerId: meta.playerId }];
+  if (!meta.playerId) {
+    return [{ type: "error", message: "Unauthorized." }];
   }
 
-  if (!meta.playerId) {
-    return [{ type: "error", message: "Say hello first." }];
+  if (msg.type === "hello") {
+    // Player identity is strictly server-issued; hello may only update display name.
+    if (msg.name) meta.name = cleanName(msg.name);
+    return [{ type: "hello" }];
   }
 
   if (msg.name) {
@@ -314,7 +372,7 @@ async function handleAction(meta, msg, sourceWs = null) {
   }
 
   if (msg.type === "create") {
-    const created = await createPersistedRoom(meta);
+    const created = await createPersistedRoom(meta, ip);
     if (created.error) return [{ type: "error", message: created.error }];
     meta.roomCode = created.room.code;
     return [
@@ -354,11 +412,10 @@ async function handleAction(meta, msg, sourceWs = null) {
     ];
   }
 
-  const roomCode = cleanCode(msg.roomCode) || meta.roomCode;
+  const roomCode = meta.roomCode;
   if (!roomCode) {
     return [{ type: "error", message: "Join a table first." }];
   }
-  meta.roomCode = roomCode;
 
   if (msg.type === "endGame") {
     const ended = await mutateRoom(
@@ -460,7 +517,7 @@ async function handleAction(meta, msg, sourceWs = null) {
 }
 
 async function dropWsConnection(meta) {
-  if (!meta.roomCode || !meta.playerId) return;
+  if (!meta.authenticated || !meta.roomCode || !meta.playerId) return;
   try {
     await mutateRoom(meta.roomCode, (room) => {
       if (room.phase === "ended") return { changed: false };
@@ -473,8 +530,19 @@ async function dropWsConnection(meta) {
   }
 }
 
-wss.on("connection", (ws) => {
-  const meta = { playerId: null, name: "Player", roomCode: null };
+wss.on("connection", (ws, req) => {
+  const ip = String(
+    req.headers["x-forwarded-for"]?.toString().split(",")[0].trim() ||
+      req.socket?.remoteAddress ||
+      "unknown"
+  ).slice(0, 64);
+  const meta = {
+    authenticated: false,
+    token: null,
+    playerId: null,
+    name: "Player",
+    roomCode: null,
+  };
   sockets.set(ws, meta);
 
   let queue = Promise.resolve();
@@ -488,7 +556,30 @@ wss.on("connection", (ws) => {
         return;
       }
       try {
-        const replies = await handleAction(meta, msg, ws);
+        if (!meta.authenticated) {
+          if (!msg || msg.type !== "auth" || typeof msg.token !== "string") {
+            sendWs(ws, { type: "error", message: "Unauthorized." });
+            ws.close(4001, "Unauthorized");
+            return;
+          }
+          const session = await loadSession(msg.token);
+          if (!session) {
+            sendWs(ws, { type: "error", message: "Unauthorized." });
+            ws.close(4001, "Unauthorized");
+            return;
+          }
+          meta.authenticated = true;
+          meta.token = session.token;
+          meta.playerId = session.meta.playerId;
+          meta.name = msg.name ? cleanName(msg.name) : session.meta.name;
+          meta.roomCode = session.meta.roomCode;
+          await upsertSession(meta.token, meta);
+          sendWs(ws, { type: "hello" });
+          return;
+        }
+
+        const replies = await handleAction(meta, msg, { sourceWs: ws, ip });
+        await upsertSession(meta.token, meta);
         for (const reply of replies) sendWs(ws, reply);
       } catch (err) {
         console.error(err);
@@ -505,16 +596,42 @@ wss.on("connection", (ws) => {
 
 app.post("/api/connect", async (req, res) => {
   try {
+    const existingToken = extractHeaderToken(req) || String(req.body?.token || "").trim();
+    if (existingToken) {
+      const existing = await loadSession(existingToken);
+      if (existing) {
+        if (req.body?.name) {
+          existing.meta.name = cleanName(req.body.name);
+          await upsertSession(existing.token, existing.meta);
+        }
+        res.json({
+          token: existing.token,
+          messages: [{ type: "hello" }],
+        });
+        return;
+      }
+    }
+
+    if (!checkRateLimit("connect", clientIp(req), MAX_CONNECTS_PER_IP)) {
+      res.status(429).json({ error: "Too many connections. Please wait a moment." });
+      return;
+    }
+
+    const sessionCountRows = await sql("select count(*)::int as count from guandan_sessions");
+    if ((sessionCountRows[0]?.count ?? 0) >= MAX_SESSIONS) {
+      await pruneStaleRecords();
+    }
+
     const token = crypto.randomBytes(24).toString("hex");
     const meta = {
-      playerId: cleanPlayerId(req.body?.playerId),
+      playerId: `p-${crypto.randomBytes(16).toString("hex")}`,
       name: cleanName(req.body?.name),
       roomCode: null,
     };
     await upsertSession(token, meta);
     res.json({
       token,
-      messages: [{ type: "hello", playerId: meta.playerId }],
+      messages: [{ type: "hello" }],
     });
   } catch (err) {
     console.error("Connect error:", err);
@@ -524,14 +641,17 @@ app.post("/api/connect", async (req, res) => {
 
 app.post("/api/message", async (req, res) => {
   try {
-    const session = await loadSession(req.body?.token);
+    const token = extractHeaderToken(req) || String(req.body?.token || "").trim();
+    const session = await loadSession(token);
     if (!session) {
       res.status(401).json({ error: "Unknown session." });
       return;
     }
-    const messages = await handleAction(session.meta, req.body?.message || {});
+    const messages = await handleAction(session.meta, req.body?.message || {}, {
+      ip: clientIp(req),
+    });
     await upsertSession(session.token, session.meta);
-    res.json({ token: session.token, messages });
+    res.json({ messages });
   } catch (err) {
     console.error("Message error:", err);
     res.status(500).json({ messages: [{ type: "error", message: "Server error." }] });
@@ -540,7 +660,8 @@ app.post("/api/message", async (req, res) => {
 
 app.get("/api/poll", async (req, res) => {
   try {
-    const session = await loadSession(req.query.token);
+    const token = extractHeaderToken(req);
+    const session = await loadSession(token);
     if (!session) {
       res.status(401).json({ error: "Unknown session." });
       return;
@@ -607,7 +728,8 @@ async function pruneStaleRecords() {
   try {
     await sql(
       `delete from guandan_rooms
-        where updated_at < now() - ($1::int * interval '1 hour')`,
+        where updated_at < now() - ($1::int * interval '1 hour')
+           or ((state->>'phase') = 'ended' and updated_at < now() - interval '15 minutes')`,
       [STALE_TTL_HOURS]
     );
     await sql(
@@ -620,7 +742,13 @@ async function pruneStaleRecords() {
   }
 }
 
-setInterval(pruneStaleRecords, 15 * 60 * 1000).unref();
+setInterval(() => {
+  pruneStaleRecords();
+  const now = Date.now();
+  for (const [k, v] of rateBuckets) {
+    if (now >= v.resetAt) rateBuckets.delete(k);
+  }
+}, 15 * 60 * 1000).unref();
 
 initDb()
   .then(() => {
