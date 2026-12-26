@@ -148,19 +148,25 @@ function send(payload) {
   showError(lobbyError, "Not connected yet.");
 }
 
+function isConnected() {
+  if (!state.ready) return false;
+  if (state.transport === "http") return Boolean(state.token);
+  return Boolean(state.ws && state.ws.readyState === 1);
+}
+
 function whenReady(fn) {
-  if (state.ws && state.ws.readyState === 1 && state.ready) {
+  if (isConnected()) {
     fn();
     return;
   }
   showError(lobbyError, "Connecting…");
   const started = Date.now();
   const timer = setInterval(() => {
-    if (state.ws && state.ws.readyState === 1 && state.ready) {
+    if (isConnected()) {
       clearInterval(timer);
       showError(lobbyError, "");
       fn();
-    } else if (Date.now() - started > 4000) {
+    } else if (Date.now() - started > 8000) {
       clearInterval(timer);
       showError(lobbyError, "Could not connect to the table server.");
     }
