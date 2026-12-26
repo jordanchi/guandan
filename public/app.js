@@ -223,12 +223,12 @@ function seatEl(view, absoluteSeat) {
 
 function cardNode(card, { small = false, selected = false } = {}) {
   const el = document.createElement("button");
+  el.type = "button";
   el.className = `card${card.red ? " red" : ""}${small ? " small" : ""}${selected ? " selected" : ""}`;
   el.dataset.id = card.id;
-  const rank = card.rank === "BJ" ? "BJ" : card.rank === "RJ" ? "RJ" : ({ 11: "J", 12: "Q", 13: "K", 14: "A" }[card.rank] || card.rank);
-  const suit = card.rank === "BJ" || card.rank === "RJ" ? "★" : ({ S: "♠", H: "♥", D: "♦", C: "♣" }[card.suit] || "");
-  el.innerHTML = `<span>${rank}</span><span class="suit">${suit}</span>`;
+  el.innerHTML = cardFaceHtml(card);
   el.title = card.label;
+  el.setAttribute("aria-label", card.label);
   return el;
 }
 
@@ -334,11 +334,9 @@ function clearDropTargets() {
 
 function showGhost(card, x, y) {
   const ghost = document.getElementById("drag-ghost");
-  const rank = card.rank === "BJ" ? "BJ" : card.rank === "RJ" ? "RJ" : ({ 11: "J", 12: "Q", 13: "K", 14: "A" }[card.rank] || card.rank);
-  const suit = card.rank === "BJ" || card.rank === "RJ" ? "★" : ({ S: "♠", H: "♥", D: "♦", C: "♣" }[card.suit] || "");
   ghost.hidden = false;
   ghost.className = `card drag-ghost${card.red ? " red" : ""}`;
-  ghost.innerHTML = `<span>${rank}</span><span class="suit">${suit}</span>`;
+  ghost.innerHTML = cardFaceHtml(card);
   ghost.style.left = `${x}px`;
   ghost.style.top = `${y}px`;
 }

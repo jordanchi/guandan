@@ -126,21 +126,25 @@ details { margin-top: 1.2rem; color: #d7cbb3; }
 }
 .card {
   position: relative;
-  width: 52px;
-  height: 74px;
+  width: 62px;
+  height: 88px;
   border-radius: 8px;
   background: var(--card);
   color: var(--ink);
-  border: 1px solid #d9d0c1;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: 0.3rem;
-  font-weight: 700;
+  border: 0;
+  padding: 0;
+  overflow: visible;
   box-shadow: 0 2px 0 #cfc3ae;
   cursor: pointer;
   user-select: none;
   touch-action: none;
+}
+.card .face {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 8px;
+  pointer-events: none;
 }
 .card.red { color: var(--red); }
 .card.selected { transform: translateY(-12px); outline: 2px solid var(--gold); }
@@ -205,8 +209,7 @@ details { margin-top: 1.2rem; color: #d7cbb3; }
   transform: rotate(-28deg);
   filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.35));
 }
-.card.small { width: 40px; height: 58px; font-size: 0.8rem; cursor: default; }
-.card .suit { font-size: 1.1rem; }
+.card.small { width: 48px; height: 68px; cursor: default; }
 .pass-chip {
   padding: 0.3rem 0.6rem;
   border-radius: 999px;
@@ -226,5 +229,6 @@ details { margin-top: 1.2rem; color: #d7cbb3; }
   .felt { min-height: 520px; }
   .center { inset: 120px 20px 150px; }
   .west, .east { width: 120px; }
-  .card { width: 44px; height: 64px; }
+  .card { width: 50px; height: 72px; }
+  .card.small { width: 42px; height: 60px; }
 }
