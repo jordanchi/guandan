@@ -42,6 +42,14 @@ function levelLabel(level) {
   return RANK_LABEL[level] || String(level);
 }
 
+function teamLevelLabel(level, aceAttempt = 0) {
+  if (level === 14) {
+    const attempt = aceAttempt >= 1 && aceAttempt <= 3 ? aceAttempt : 1;
+    return `A${attempt}`;
+  }
+  return levelLabel(level);
+}
+
 /** Strength used for singles, pairs, triples, and n-of-a-kind bombs. */
 function rankStrength(rank, level) {
   if (rank === "RJ") return 100;
@@ -138,6 +146,7 @@ module.exports = {
   isRed,
   cardLabel,
   levelLabel,
+  teamLevelLabel,
   rankStrength,
   compareCards,
   sortHand,

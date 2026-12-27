@@ -87,9 +87,30 @@ const DICT = {
     statusYourTurn: "Your turn.",
     statusOtherTurn: "{name} to play.",
     statusHandOver: "Hand over. {name} finished first. Winners climbed {gain}.",
+    statusHandOverTo: "Hand over. {name} finished first. {team} climbed {gain} to {level}.",
+    statusHandOverStayedAce: "Hand over. {team} finished 1–4 and moves from {from} to {level}.",
+    statusHandOverAceReset: "Hand over. {team} failed A3 and resets to level 2.",
+    statusHandOverAceLead: "Hand over. {team} won the hand and plays {level} next.",
+    statusHandOverAndAceAdvanced:
+      "Hand over. {team} climbed {gain} to {level}; {aceTeam} moves from {from} to {aceLevel}.",
+    statusHandOverAndAceReset:
+      "Hand over. {team} climbed {gain} to {level}; {aceTeam} failed A3 and resets to level 2.",
+    statusHandOverAceLeadAndAceAdvanced:
+      "Hand over. {team} plays {level} next; {aceTeam} moves from {from} to {aceLevel}.",
+    statusHandOverAceLeadAndAceReset:
+      "Hand over. {team} plays {level} next; {aceTeam} failed A3 and resets to level 2.",
     statusHandOverSimple: "Hand over.",
     statusMatchWon: "Your team won the match.",
     statusMatchLost: "The other team won the match.",
+    statusMatchWonOn: "Your team won the match on {level}!",
+    statusMatchLostOn: "The other team won the match on {level}.",
+    tributeGivenTitle: "Tribute given",
+    tributeDoubleTitle: "Double tribute given",
+    tributeResistedTitle: "Tribute resisted",
+    tributeResistedDetail: "{names} held both Red Jokers",
+    tributePendingPay: "Paying tribute…",
+    tributeReturnedLabel: "Returned",
+    tributeReturnedHidden: "Card returned",
     noBeatingPlay: "No beating play. You can pass.",
     connecting: "Connecting…",
     reconnecting: "Reconnecting…",
@@ -115,7 +136,7 @@ const DICT = {
     logLeftTable: "{name} left the table.",
     logDisconnected: "{name} disconnected.",
     logMatchStarted: "Match started. Both teams begin at level 2.",
-    logHandDealt: "Hand {handNumber} dealt. Level cards are {level}s.",
+    logHandDealt: "Hand {handNumber} dealt. Current level: {level}.",
     logLeadsFirstTrick: "{name} leads the first trick.",
     logTributeResisted: "Tribute resisted: a dweller held both red jokers. {name} leads.",
     logPaidTribute: "{from} paid tribute {card} to {to}.",
@@ -127,7 +148,12 @@ const DICT = {
     logTakesLeadPartner: "{name} takes the lead for their partner.",
     logLeadsNextTrick: "{name} leads the next trick.",
     logTeamWonMatch: "{team} wins the match.",
-    logStayedOnAce: "{team} finished first but stays on Ace because their partner was last.",
+    logTeamWonMatchOn: "{team} wins the match on {level}.",
+    logStayedOnAce: "{team} finished first (1–4) and moves from {from} to {level}.",
+    logAceFailedAttempt: "{team} failed {from} and moves to {level}.",
+    logAceResetPartnerLast: "{team} finished first (1–4) on A3 and resets to level 2.",
+    logAceResetLost: "{team} failed A3 and resets to level 2.",
+    logTookAceLead: "{team} wins the hand and takes the lead for {level} next.",
     logTeamWonHand: "{team} wins the hand and rises {gain} to {level}.",
     logHostEnded: "The host ended the game.",
     errors: {},
@@ -149,7 +175,7 @@ const DICT = {
     joinTable: "加入房间",
     rulesSummary: "规则简介",
     rulesBody:
-      "逆时针出牌。须跟同牌型且更大的牌，或出炸弹压制；连续三家不出则赢得牌权。当前级牌的红桃为逢人配（百搭）。同队队友对坐。",
+      "逆时针出牌。须跟同牌型且更大的牌，或出炸弹压制；连续三家过牌则赢得牌权。当前级牌的红桃为逢人配（百搭）。同队队友对坐。",
     levelLabel: "打级",
     endGame: "结束游戏",
     nowPrefix: "当前",
@@ -178,10 +204,10 @@ const DICT = {
     teamFullBadge: "已满",
     joinTeamBtn: "加入{team}",
     emptySlot: "空位",
-    passChip: "不出",
+    passChip: "过牌",
     deselectBtn: "取消全选",
     hintBtn: "提示",
-    passBtn: "不出",
+    passBtn: "过牌",
     playBtn: "出牌",
     giveTributeBtn: "进贡",
     returnCardBtn: "还贡",
@@ -194,10 +220,31 @@ const DICT = {
     statusYourTurn: "轮到你出牌。",
     statusOtherTurn: "等待 {name} 出牌。",
     statusHandOver: "本局结束，{name} 获得头游，胜方升 {gain} 级。",
+    statusHandOverTo: "本局结束，{name} 获得头游，{team} 升 {gain} 级至打 {level}。",
+    statusHandOverStayedAce: "本局结束，{team} 获得头游但队友末游，从 {from} 进入 {level}。",
+    statusHandOverAceReset: "本局结束，{team} 打 A3 未过，重置回打 2。",
+    statusHandOverAceLead: "本局结束，{team} 赢下本局，下局坐庄打 {level}。",
+    statusHandOverAndAceAdvanced:
+      "本局结束，{team} 升 {gain} 级至打 {level}；{aceTeam} 未过 {from}，进入 {aceLevel}。",
+    statusHandOverAndAceReset:
+      "本局结束，{team} 升 {gain} 级至打 {level}；{aceTeam} 未过 A3，重置回打 2。",
+    statusHandOverAceLeadAndAceAdvanced:
+      "本局结束，{team} 下局坐庄打 {level}；{aceTeam} 未过 {from}，进入 {aceLevel}。",
+    statusHandOverAceLeadAndAceReset:
+      "本局结束，{team} 下局坐庄打 {level}；{aceTeam} 未过 A3，重置回打 2。",
     statusHandOverSimple: "本局结束。",
     statusMatchWon: "你的队伍赢得了整场比赛！",
     statusMatchLost: "对方队伍赢得了整场比赛。",
-    noBeatingPlay: "没有能管上的牌，可以选择不出。",
+    statusMatchWonOn: "你的队伍在 {level} 过A成功，赢得整场比赛！",
+    statusMatchLostOn: "对方队伍在 {level} 过A成功，赢得了整场比赛。",
+    tributeGivenTitle: "进贡牌",
+    tributeDoubleTitle: "双下进贡牌",
+    tributeResistedTitle: "抗贡成功",
+    tributeResistedDetail: "{names} 手握双大王",
+    tributePendingPay: "等待进贡…",
+    tributeReturnedLabel: "还贡",
+    tributeReturnedHidden: "已还贡",
+    noBeatingPlay: "没有能管上的牌，可以选择过牌。",
     connecting: "正在连接…",
     reconnecting: "正在重连…",
     connectionHiccup: "网络波动，正在重连…",
@@ -222,7 +269,7 @@ const DICT = {
     logLeftTable: "{name} 离开了房间。",
     logDisconnected: "{name} 暂时断线。",
     logMatchStarted: "比赛开始，双方均从打2起步。",
-    logHandDealt: "第 {handNumber} 局发牌完成，当前级牌为 {level}。",
+    logHandDealt: "第 {handNumber} 局发牌完成，当前打 {level}。",
     logLeadsFirstTrick: "{name} 率先领出。",
     logTributeResisted: "抗贡成功：进贡方手握双大王，由 {name} 领出。",
     logPaidTribute: "{from} 向 {to} 进贡了 {card}。",
@@ -230,11 +277,16 @@ const DICT = {
     logLeadsAfterTribute: "进还贡完成，{name} 领出。",
     logPlayed: "{name} 打出了 {combo}。",
     logFinished: "{name} 出完手牌，获得{place}。",
-    logPassed: "{name} 不出。",
+    logPassed: "{name} 过牌。",
     logTakesLeadPartner: "{name} 接风领出。",
     logLeadsNextTrick: "{name} 赢得牌权，领出下一轮。",
     logTeamWonMatch: "{team} 赢得了整场比赛！",
-    logStayedOnAce: "{team} 获得头游但队友末游，留守打A。",
+    logTeamWonMatchOn: "{team} 在 {level} 过A成功，赢得整场比赛！",
+    logStayedOnAce: "{team} 获得头游但队友末游，从 {from} 进入 {level}。",
+    logAceFailedAttempt: "{team} 未过 {from}，进入 {level}。",
+    logAceResetPartnerLast: "{team} 打 A3 队友末游，未过A重置回打 2。",
+    logAceResetLost: "{team} 打 A3 未过，重置回打 2。",
+    logTookAceLead: "{team} 赢下本局，下局坐庄打 {level}。",
     logTeamWonHand: "{team} 赢下本局，升 {gain} 级至打 {level}。",
     logHostEnded: "房主结束了游戏。",
     errors: {
@@ -255,7 +307,7 @@ const DICT = {
       "Select cards to play.": "请先选择要出的牌。",
       "Those cards are not a legal combination.": "所选牌不构成合法牌型。",
       "That play does not beat the current combination.": "所选牌大不过当前桌面的牌。",
-      "You cannot pass when leading a trick.": "轮到你领出时不能不出。",
+      "You cannot pass when leading a trick.": "轮到你领出时不能过牌。",
       "Hint is only available on your turn.": "轮到你出牌时才能使用提示。",
       "Return a card of rank 10 or lower (not a level card or joker).": "请还一张10及以下的非级牌（不能是大小王）。",
       "Give your highest non-wild card as tribute.": "请进贡手中最大的非逢人配牌。",
@@ -328,9 +380,30 @@ const DICT = {
     statusYourTurn: "À votre tour.",
     statusOtherTurn: "À {name} de jouer.",
     statusHandOver: "Donne terminée. {name} finit 1er. Les gagnants montent de {gain}.",
+    statusHandOverTo: "Donne terminée. {name} finit 1er. {team} monte de {gain} vers {level}.",
+    statusHandOverStayedAce: "Donne terminée. {team} finit 1er–4e et passe de {from} à {level}.",
+    statusHandOverAceReset: "Donne terminée. {team} échoue à A3 et repart au niveau 2.",
+    statusHandOverAceLead: "Donne terminée. {team} gagne la donne et joue {level} ensuite.",
+    statusHandOverAndAceAdvanced:
+      "Donne terminée. {team} monte de {gain} vers {level} ; {aceTeam} passe de {from} à {aceLevel}.",
+    statusHandOverAndAceReset:
+      "Donne terminée. {team} monte de {gain} vers {level} ; {aceTeam} échoue à A3 et repart au niveau 2.",
+    statusHandOverAceLeadAndAceAdvanced:
+      "Donne terminée. {team} joue {level} ensuite ; {aceTeam} passe de {from} à {aceLevel}.",
+    statusHandOverAceLeadAndAceReset:
+      "Donne terminée. {team} joue {level} ensuite ; {aceTeam} échoue à A3 et repart au niveau 2.",
     statusHandOverSimple: "Donne terminée.",
     statusMatchWon: "Votre équipe a remporté le match.",
     statusMatchLost: "L'autre équipe a remporté le match.",
+    statusMatchWonOn: "Votre équipe a remporté le match en {level} !",
+    statusMatchLostOn: "L'autre équipe a remporté le match en {level}.",
+    tributeGivenTitle: "Tribut donné",
+    tributeDoubleTitle: "Double tribut donné",
+    tributeResistedTitle: "Tribut refusé",
+    tributeResistedDetail: "{names} détient les deux jokers rouges",
+    tributePendingPay: "En attente du tribut…",
+    tributeReturnedLabel: "Rendu",
+    tributeReturnedHidden: "Carte rendue",
     noBeatingPlay: "Aucun coup gagnant. Vous pouvez passer.",
     connecting: "Connexion…",
     reconnecting: "Reconnexion…",
@@ -356,7 +429,7 @@ const DICT = {
     logLeftTable: "{name} a quitté la table.",
     logDisconnected: "{name} s'est déconnecté.",
     logMatchStarted: "La partie commence. Les deux équipes démarrent au niveau 2.",
-    logHandDealt: "Donne {handNumber} distribuée. Les cartes de niveau sont les {level}.",
+    logHandDealt: "Donne {handNumber} distribuée. Niveau actuel : {level}.",
     logLeadsFirstTrick: "{name} entame le premier pli.",
     logTributeResisted: "Tribut refusé : un joueur a les deux jokers rouges. {name} entame.",
     logPaidTribute: "{from} a payé le tribut {card} à {to}.",
@@ -368,7 +441,12 @@ const DICT = {
     logTakesLeadPartner: "{name} reprend la main pour son partenaire.",
     logLeadsNextTrick: "{name} entame le pli suivant.",
     logTeamWonMatch: "{team} remporte le match.",
-    logStayedOnAce: "{team} termine 1er mais reste à l'As car le partenaire est dernier.",
+    logTeamWonMatchOn: "{team} remporte le match en {level}.",
+    logStayedOnAce: "{team} termine 1er–4e et passe de {from} à {level}.",
+    logAceFailedAttempt: "{team} échoue en {from} et passe à {level}.",
+    logAceResetPartnerLast: "{team} termine 1er–4e en A3 et repart au niveau 2.",
+    logAceResetLost: "{team} échoue en A3 et repart au niveau 2.",
+    logTookAceLead: "{team} gagne la donne et prend la main pour jouer {level} ensuite.",
     logTeamWonHand: "{team} gagne la donne et monte de {gain} vers {level}.",
     logHostEnded: "L'hôte a mis fin à la partie.",
     errors: {
@@ -462,9 +540,30 @@ const DICT = {
     statusYourTurn: "Du bist am Zug.",
     statusOtherTurn: "{name} ist am Zug.",
     statusHandOver: "Runde vorbei. {name} wurde Erster. Gewinner steigen um {gain}.",
+    statusHandOverTo: "Runde vorbei. {name} wurde Erster. {team} steigt um {gain} auf {level}.",
+    statusHandOverStayedAce: "Runde vorbei. {team} wurde 1. und 4. und rückt von {from} auf {level}.",
+    statusHandOverAceReset: "Runde vorbei. {team} scheitert auf A3 und fällt zurück auf Stufe 2.",
+    statusHandOverAceLead: "Runde vorbei. {team} gewinnt die Runde und spielt als Nächstes {level}.",
+    statusHandOverAndAceAdvanced:
+      "Runde vorbei. {team} steigt um {gain} auf {level}; {aceTeam} rückt von {from} auf {aceLevel}.",
+    statusHandOverAndAceReset:
+      "Runde vorbei. {team} steigt um {gain} auf {level}; {aceTeam} scheitert auf A3 und fällt zurück auf Stufe 2.",
+    statusHandOverAceLeadAndAceAdvanced:
+      "Runde vorbei. {team} spielt als Nächstes {level}; {aceTeam} rückt von {from} auf {aceLevel}.",
+    statusHandOverAceLeadAndAceReset:
+      "Runde vorbei. {team} spielt als Nächstes {level}; {aceTeam} scheitert auf A3 und fällt zurück auf Stufe 2.",
     statusHandOverSimple: "Runde vorbei.",
     statusMatchWon: "Dein Team hat das Match gewonnen.",
     statusMatchLost: "Das andere Team hat das Match gewonnen.",
+    statusMatchWonOn: "Dein Team hat das Match auf {level} gewonnen!",
+    statusMatchLostOn: "Das andere Team hat das Match auf {level} gewonnen.",
+    tributeGivenTitle: "Gegebener Tribut",
+    tributeDoubleTitle: "Doppelter Tribut",
+    tributeResistedTitle: "Tribut abgewehrt",
+    tributeResistedDetail: "{names} hat beide roten Joker",
+    tributePendingPay: "Tribut ausstehend…",
+    tributeReturnedLabel: "Zurück",
+    tributeReturnedHidden: "Karte zurückgegeben",
     noBeatingPlay: "Kein höherer Zug möglich. Du kannst passen.",
     connecting: "Verbinde…",
     reconnecting: "Verbinde neu…",
@@ -490,7 +589,7 @@ const DICT = {
     logLeftTable: "{name} hat den Tisch verlassen.",
     logDisconnected: "{name} hat die Verbindung verloren.",
     logMatchStarted: "Match gestartet. Beide Teams beginnen auf Stufe 2.",
-    logHandDealt: "Runde {handNumber} ausgeteilt. Stufenkarten sind {level}.",
+    logHandDealt: "Runde {handNumber} ausgeteilt. Aktuelle Stufe: {level}.",
     logLeadsFirstTrick: "{name} eröffnet den ersten Stich.",
     logTributeResisted: "Tribut abgewehrt: beide roten Joker auf der Hand. {name} eröffnet.",
     logPaidTribute: "{from} zahlte Tribut {card} an {to}.",
@@ -502,7 +601,12 @@ const DICT = {
     logTakesLeadPartner: "{name} übernimmt das Anspiel für den Partner.",
     logLeadsNextTrick: "{name} eröffnet den nächsten Stich.",
     logTeamWonMatch: "{team} gewinnt das Match.",
-    logStayedOnAce: "{team} wurde Erster, bleibt aber auf Ass, weil der Partner Letzter wurde.",
+    logTeamWonMatchOn: "{team} gewinnt das Match auf {level}.",
+    logStayedOnAce: "{team} wurde 1. und 4. und rückt von {from} auf {level}.",
+    logAceFailedAttempt: "{team} scheitert auf {from} und rückt auf {level}.",
+    logAceResetPartnerLast: "{team} wurde 1. und 4. auf A3 und fällt zurück auf Stufe 2.",
+    logAceResetLost: "{team} scheitert auf A3 und fällt zurück auf Stufe 2.",
+    logTookAceLead: "{team} gewinnt die Runde und spielt als Nächstes {level}.",
     logTeamWonHand: "{team} gewinnt die Runde und steigt um {gain} auf {level}.",
     logHostEnded: "Der Host hat das Spiel beendet.",
     errors: {
@@ -596,9 +700,30 @@ const DICT = {
     statusYourTurn: "Tu turno.",
     statusOtherTurn: "Turno de {name}.",
     statusHandOver: "Mano terminada. {name} acabó 1.º. Los ganadores suben {gain}.",
+    statusHandOverTo: "Mano terminada. {name} acabó 1.º. {team} sube {gain} hasta {level}.",
+    statusHandOverStayedAce: "Mano terminada. {team} acabó 1.º–4.º y pasa de {from} a {level}.",
+    statusHandOverAceReset: "Mano terminada. {team} falló en A3 y vuelve al nivel 2.",
+    statusHandOverAceLead: "Mano terminada. {team} ganó la mano y jugará {level} después.",
+    statusHandOverAndAceAdvanced:
+      "Mano terminada. {team} sube {gain} hasta {level}; {aceTeam} pasa de {from} a {aceLevel}.",
+    statusHandOverAndAceReset:
+      "Mano terminada. {team} sube {gain} hasta {level}; {aceTeam} falló en A3 y vuelve al nivel 2.",
+    statusHandOverAceLeadAndAceAdvanced:
+      "Mano terminada. {team} jugará {level} después; {aceTeam} pasa de {from} a {aceLevel}.",
+    statusHandOverAceLeadAndAceReset:
+      "Mano terminada. {team} jugará {level} después; {aceTeam} falló en A3 y vuelve al nivel 2.",
     statusHandOverSimple: "Mano terminada.",
     statusMatchWon: "Tu equipo ganó la partida.",
     statusMatchLost: "El otro equipo ganó la partida.",
+    statusMatchWonOn: "¡Tu equipo ganó la partida en {level}!",
+    statusMatchLostOn: "El otro equipo ganó la partida en {level}.",
+    tributeGivenTitle: "Tributo entregado",
+    tributeDoubleTitle: "Doble tributo entregado",
+    tributeResistedTitle: "Tributo resistido",
+    tributeResistedDetail: "{names} tiene ambos comodines rojos",
+    tributePendingPay: "Esperando tributo…",
+    tributeReturnedLabel: "Devuelta",
+    tributeReturnedHidden: "Carta devuelta",
     noBeatingPlay: "No hay jugada superior. Puedes pasar.",
     connecting: "Conectando…",
     reconnecting: "Reconectando…",
@@ -624,7 +749,7 @@ const DICT = {
     logLeftTable: "{name} salió de la mesa.",
     logDisconnected: "{name} se desconectó.",
     logMatchStarted: "Partida iniciada. Ambos equipos comienzan en nivel 2.",
-    logHandDealt: "Mano {handNumber} repartida. Las cartas de nivel son {level}.",
+    logHandDealt: "Mano {handNumber} repartida. Nivel actual: {level}.",
     logLeadsFirstTrick: "{name} abre la primera baza.",
     logTributeResisted: "Tributo resistido: alguien tenía los dos comodines rojos. Abre {name}.",
     logPaidTribute: "{from} pagó tributo {card} a {to}.",
@@ -636,7 +761,12 @@ const DICT = {
     logTakesLeadPartner: "{name} toma la salida por su compañero.",
     logLeadsNextTrick: "{name} abre la siguiente baza.",
     logTeamWonMatch: "{team} gana la partida.",
-    logStayedOnAce: "{team} terminó primero pero sigue en As porque su compañero fue último.",
+    logTeamWonMatchOn: "{team} gana la partida en {level}.",
+    logStayedOnAce: "{team} acabó 1.º–4.º y pasa de {from} a {level}.",
+    logAceFailedAttempt: "{team} falló {from} y pasa a {level}.",
+    logAceResetPartnerLast: "{team} acabó 1.º–4.º en A3 y vuelve al nivel 2.",
+    logAceResetLost: "{team} falló A3 y vuelve al nivel 2.",
+    logTookAceLead: "{team} gana la mano y toma el turno para jugar {level}.",
     logTeamWonHand: "{team} gana la mano y sube {gain} hasta {level}.",
     logHostEnded: "El anfitrión terminó la partida.",
     errors: {
@@ -681,12 +811,21 @@ function normalizeLang(input) {
 
 function detectInitialLang() {
   try {
-    const param = new URLSearchParams(window.location.search).get("lang");
-    if (param) return normalizeLang(param);
+    if (typeof window !== "undefined") {
+      const param = new URLSearchParams(window.location.search).get("lang");
+      if (param) return normalizeLang(param);
+    }
   } catch {}
-  const saved = localStorage.getItem("guandan-lang");
-  if (saved && DICT[saved]) return saved;
-  return normalizeLang(navigator.language || "en");
+  try {
+    if (typeof localStorage !== "undefined") {
+      const saved = localStorage.getItem("guandan-lang");
+      if (saved && DICT[saved]) return saved;
+    }
+  } catch {}
+  if (typeof navigator !== "undefined" && navigator.language) {
+    return normalizeLang(navigator.language);
+  }
+  return "en";
 }
 
 let currentLang = detectInitialLang();
@@ -698,9 +837,13 @@ function getLang() {
 function setLang(lang) {
   const next = normalizeLang(lang);
   currentLang = DICT[next] ? next : "en";
-  localStorage.setItem("guandan-lang", currentLang);
-  document.documentElement.lang = currentLang;
-  document.title = t("pageTitle");
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem("guandan-lang", currentLang);
+  } catch {}
+  if (typeof document !== "undefined") {
+    document.documentElement.lang = currentLang;
+    document.title = t("pageTitle");
+  }
   return currentLang;
 }
 
@@ -798,9 +941,27 @@ function tLog(entry, handLevel) {
     case "leadsNextTrick":
       return t("logLeadsNextTrick", { name: p.name });
     case "teamWonMatch":
-      return t("logTeamWonMatch", { team: tTeam(p.team) });
+      return p.level
+        ? t("logTeamWonMatchOn", { team: tTeam(p.team), level: p.level })
+        : t("logTeamWonMatch", { team: tTeam(p.team) });
     case "stayedOnAce":
-      return t("logStayedOnAce", { team: tTeam(p.team) });
+      return t("logStayedOnAce", {
+        team: tTeam(p.team),
+        from: p.from || "A1",
+        level: p.level || "A2",
+      });
+    case "aceFailedAttempt":
+      return t("logAceFailedAttempt", {
+        team: tTeam(p.team),
+        from: p.from || "A1",
+        level: p.level || "A2",
+      });
+    case "aceResetPartnerLast":
+      return t("logAceResetPartnerLast", { team: tTeam(p.team) });
+    case "aceResetLost":
+      return t("logAceResetLost", { team: tTeam(p.team) });
+    case "tookAceLead":
+      return t("logTookAceLead", { team: tTeam(p.team), level: p.level || "A1" });
     case "teamWonHand":
       return t("logTeamWonHand", { team: tTeam(p.team), gain: p.gain, level: p.level });
     case "hostEnded":
@@ -810,5 +971,22 @@ function tLog(entry, handLevel) {
   }
 }
 
-document.documentElement.lang = currentLang;
-document.title = t("pageTitle");
+if (typeof document !== "undefined") {
+  document.documentElement.lang = currentLang;
+  document.title = t("pageTitle");
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = {
+    LANGUAGES,
+    DICT,
+    normalizeLang,
+    getLang,
+    setLang,
+    t,
+    tTeam,
+    tError,
+    tCombo,
+    tLog,
+  };
+}

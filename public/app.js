@@ -532,14 +532,34 @@ function renderSeat(view, seat) {
   const you = view.you;
   const partner = you != null && seat === (you + 2) % 4;
   el.className = `seat ${["south", "east", "north", "west"][(seat - (you ?? 0) + 4) % 4]}${view.turn === seat && view.phase === "playing" ? " active" : ""}${partner ? " partner" : ""}`;
-  const place = info.finished >= 0 ? ` · ${t(`place${info.finished + 1}`)}` : "";
   const who = info.name || t("emptySeat");
   const botText = info.bot ? ` ${t("botTag")}` : "";
   const partnerHtml = partner ? ` <span class="partner-tag">· ${escapeHtml(t("partnerTag"))}</span>` : "";
   const teamBadgeHtml = `<span class="team-badge ${info.team === 0 ? "t1" : "t2"}">${escapeHtml(tTeam(info.team))}</span>`;
-  const awayText = info.connected || info.bot || !info.name ? "" : ` · ${t("awayTag")}`;
+
+  const metaParts = [];
+  const isViewer = you != null && seat === you;
+  const showCount =
+    view.phase !== "lobby" &&
+    info.count != null &&
+    (isViewer || info.count <= 10);
+  if (showCount) {
+    const countText = escapeHtml(t("cardsCount", { count: info.count }));
+    if (!isViewer && info.count > 0 && info.count <= 10) {
+      metaParts.push(`<span class="low-cards-badge">${countText}</span>`);
+    } else {
+      metaParts.push(countText);
+    }
+  }
+  if (info.finished >= 0) {
+    metaParts.push(escapeHtml(t(`place${info.finished + 1}`)));
+  }
+  if (!info.connected && !info.bot && info.name) {
+    metaParts.push(escapeHtml(t("awayTag")));
+  }
+
   el.innerHTML = `<div class="name">${escapeHtml(who)}${escapeHtml(botText)}${partnerHtml}${teamBadgeHtml}</div>
-    <div class="meta">${escapeHtml(t("cardsCount", { count: info.count }))}${escapeHtml(place)}${escapeHtml(awayText)}</div>`;
+    <div class="meta">${metaParts.join(" · ")}</div>`;
 }
 
 function renderLobbyTeams(view, container) {
@@ -601,10 +621,170 @@ function renderLobbyTeams(view, container) {
   container.appendChild(grid);
 }
 
+function seatDisplayName(view, seat) {
+  return view.seats?.[seat]?.name || `${t("emptySeat")} ${seat + 1}`;
+}
+
+function renderTributeBanner(view) {
+  const banner = document.getElementById("tribute-banner");
+  banner.innerHTML = "";
+  const trib = view.tribute;
+  const activePhase =
+    view.phase === "tributePay" || view.phase === "tributeReturn" || view.phase === "playing";
+  if (!trib || !activePhase) {
+    banner.hidden = true;
+    banner.classList.remove("compact");
+    return;
+  }
+
+  banner.classList.toggle("compact", view.phase === "playing");
+
+  if (trib.resisted) {
+    const title = document.createElement("div");
+    title.className = "tribute-title";
+    title.textContent = t("tributeResistedTitle");
+    banner.appendChild(title);
+
+    const row = document.createElement("div");
+    row.className = "tribute-exchange";
+
+    const cardsWrap = document.createElement("div");
+    cardsWrap.className = "tribute-resisted-cards";
+    const cards =
+      trib.resistedCards?.[0]?.cards?.length
+        ? trib.resistedCards[0].cards
+        : [
+            { id: "rj-0", rank: "RJ", suit: "J", red: true, label: t("redJoker") },
+            { id: "rj-1", rank: "RJ", suit: "J", red: true, label: t("redJoker") },
+          ];
+    cards.forEach((c) => {
+      const node = cardNode(c, { small: true });
+      node.classList.add("tribute-given-card");
+      cardsWrap.appendChild(node);
+    });
+    row.appendChild(cardsWrap);
+
+    const names = (trib.resistedBy || []).map((s) => seatDisplayName(view, s)).join(", ");
+    if (names) {
+      const detail = document.createElement("span");
+      detail.className = "tribute-detail";
+      detail.textContent = t("tributeResistedDetail", { names });
+      row.appendChild(detail);
+    }
+
+    banner.appendChild(row);
+    banner.hidden = false;
+    return;
+  }
+
+  const exchanges = trib.exchanges || [];
+  if (exchanges.length > 0) {
+    const title = document.createElement("div");
+    title.className = "tribute-title";
+    title.textContent = exchanges.length > 1 ? t("tributeDoubleTitle") : t("tributeGivenTitle");
+    banner.appendChild(title);
+
+    const rows = document.createElement("div");
+    rows.className = "tribute-rows";
+    exchanges.forEach((ex) => {
+      const item = document.createElement("div");
+      item.className = "tribute-exchange";
+
+      const fromEl = document.createElement("span");
+      fromEl.className = "tribute-player";
+      fromEl.textContent = seatDisplayName(view, ex.from);
+      item.appendChild(fromEl);
+
+      const arrow1 = document.createElement("span");
+      arrow1.className = "tribute-arrow";
+      arrow1.textContent = "→";
+      item.appendChild(arrow1);
+
+      if (ex.tribute) {
+        const cardEl = cardNode(ex.tribute, { small: true });
+        cardEl.classList.add("tribute-given-card");
+        item.appendChild(cardEl);
+      }
+
+      const arrow2 = document.createElement("span");
+      arrow2.className = "tribute-arrow";
+      arrow2.textContent = "→";
+      item.appendChild(arrow2);
+
+      const toEl = document.createElement("span");
+      toEl.className = "tribute-player";
+      toEl.textContent = seatDisplayName(view, ex.to);
+      item.appendChild(toEl);
+
+      if (ex.returned) {
+        const retWrap = document.createElement("div");
+        retWrap.className = "tribute-return";
+        if (ex.returned.hidden) {
+          const back = document.createElement("span");
+          back.className = "tribute-card-back";
+          back.setAttribute("aria-hidden", "true");
+          retWrap.appendChild(back);
+          const lbl = document.createElement("span");
+          lbl.textContent = t("tributeReturnedHidden");
+          retWrap.appendChild(lbl);
+        } else {
+          const lbl = document.createElement("span");
+          lbl.textContent = t("tributeReturnedLabel");
+          retWrap.appendChild(lbl);
+          const retCard = cardNode(ex.returned, { small: true });
+          retCard.classList.add("tribute-return-card");
+          retWrap.appendChild(retCard);
+        }
+        item.appendChild(retWrap);
+      }
+
+      rows.appendChild(item);
+    });
+    banner.appendChild(rows);
+    banner.hidden = false;
+    return;
+  }
+
+  const offers = (trib.offers || []).filter((o) => o.card);
+  if (view.phase === "tributePay" && offers.length > 0) {
+    const title = document.createElement("div");
+    title.className = "tribute-title";
+    title.textContent = t("tributeGivenTitle");
+    banner.appendChild(title);
+
+    const rows = document.createElement("div");
+    rows.className = "tribute-rows";
+    offers.forEach((offer) => {
+      const item = document.createElement("div");
+      item.className = "tribute-exchange";
+      const fromEl = document.createElement("span");
+      fromEl.className = "tribute-player";
+      fromEl.textContent = seatDisplayName(view, offer.from);
+      item.appendChild(fromEl);
+
+      const arrow = document.createElement("span");
+      arrow.className = "tribute-arrow";
+      arrow.textContent = "→";
+      item.appendChild(arrow);
+
+      const cardEl = cardNode(offer.card, { small: true });
+      cardEl.classList.add("tribute-given-card");
+      item.appendChild(cardEl);
+      rows.appendChild(item);
+    });
+    banner.appendChild(rows);
+    banner.hidden = false;
+    return;
+  }
+
+  banner.hidden = true;
+}
+
 function renderCenter(view) {
   const plays = document.getElementById("center-plays");
   plays.innerHTML = "";
   const label = document.getElementById("trick-label");
+  renderTributeBanner(view);
   if (view.phase === "lobby") {
     label.textContent = t("waitingLobbyCenter");
     renderLobbyTeams(view, plays);
@@ -894,15 +1074,81 @@ function localizedPhase(phase) {
   return phase || "";
 }
 
+function formatHandOverStatus(view) {
+  const r = view.lastResult;
+  if (!r) return t("statusHandOverSimple");
+  const winnerTeamName = tTeam(r.winnerTeam);
+  const winnerLevel = r.winnerLevelLabel || view.levels[r.winnerTeam];
+  if (r.stayedOnAce) {
+    return t("statusHandOverStayedAce", {
+      team: winnerTeamName,
+      from: r.aceAdvancedFrom || "A1",
+      level: r.aceAdvancedTo || winnerLevel,
+    });
+  }
+  if (r.aceResetTeam === r.winnerTeam) {
+    return t("statusHandOverAceReset", { team: winnerTeamName });
+  }
+  if (r.tookAceLead) {
+    if (r.aceResetTeam != null && r.aceResetTeam !== r.winnerTeam) {
+      return t("statusHandOverAceLeadAndAceReset", {
+        team: winnerTeamName,
+        level: winnerLevel,
+        aceTeam: tTeam(r.aceResetTeam),
+      });
+    }
+    if (r.aceAdvancedTeam != null && r.aceAdvancedTeam !== r.winnerTeam) {
+      return t("statusHandOverAceLeadAndAceAdvanced", {
+        team: winnerTeamName,
+        level: winnerLevel,
+        aceTeam: tTeam(r.aceAdvancedTeam),
+        from: r.aceAdvancedFrom || "A1",
+        aceLevel: r.aceAdvancedTo || "A2",
+      });
+    }
+    return t("statusHandOverAceLead", { team: winnerTeamName, level: winnerLevel });
+  }
+  if (r.aceResetTeam != null && r.aceResetTeam !== r.winnerTeam) {
+    return t("statusHandOverAndAceReset", {
+      team: winnerTeamName,
+      gain: r.gain || 0,
+      level: winnerLevel,
+      aceTeam: tTeam(r.aceResetTeam),
+    });
+  }
+  if (r.aceAdvancedTeam != null && r.aceAdvancedTeam !== r.winnerTeam) {
+    return t("statusHandOverAndAceAdvanced", {
+      team: winnerTeamName,
+      gain: r.gain || 0,
+      level: winnerLevel,
+      aceTeam: tTeam(r.aceAdvancedTeam),
+      from: r.aceAdvancedFrom || "A1",
+      aceLevel: r.aceAdvancedTo || "A2",
+    });
+  }
+  return t("statusHandOverTo", {
+    name: view.seats[r.banker]?.name || t("namePlaceholder"),
+    team: winnerTeamName,
+    gain: r.gain || 0,
+    level: winnerLevel,
+  });
+}
+
 function render() {
   const view = state.view;
   if (!view) return;
   lobby.hidden = true;
   table.hidden = false;
   document.getElementById("room-code").textContent = view.code;
-  document.getElementById("lvl-t1").textContent = view.levels[0];
-  document.getElementById("lvl-t2").textContent = view.levels[1];
-  document.getElementById("hand-level").textContent = view.handLevelLabel;
+  const lvl1El = document.getElementById("lvl-t1");
+  const lvl2El = document.getElementById("lvl-t2");
+  const handLvlEl = document.getElementById("hand-level");
+  lvl1El.textContent = view.levels[0];
+  lvl2El.textContent = view.levels[1];
+  handLvlEl.textContent = view.handLevelLabel;
+  lvl1El.classList.toggle("ace-level", String(view.levels[0]).startsWith("A"));
+  lvl2El.classList.toggle("ace-level", String(view.levels[1]).startsWith("A"));
+  handLvlEl.classList.toggle("ace-level", String(view.handLevelLabel).startsWith("A"));
   for (let seat = 0; seat < 4; seat++) renderSeat(view, seat);
   renderCenter(view);
   if (!drag?.moved) renderHand();
@@ -923,12 +1169,15 @@ function render() {
   } else if (playing && myTurn) status = t("statusYourTurn");
   else if (playing) status = t("statusOtherTurn", { name: view.seats[view.turn]?.name || t("namePlaceholder") });
   else if (view.phase === "handOver") {
-    const r = view.lastResult;
-    status = r
-      ? t("statusHandOver", { name: view.seats[r.banker].name, gain: r.gain || 0 })
-      : t("statusHandOverSimple");
+    status = formatHandOverStatus(view);
   } else if (view.phase === "matchOver") {
-    status = view.winnerTeam === view.yourTeam ? t("statusMatchWon") : t("statusMatchLost");
+    const attempt = view.lastResult?.wonOnAceAttempt;
+    const levelText = attempt ? `A${attempt}` : null;
+    if (view.winnerTeam === view.yourTeam) {
+      status = levelText ? t("statusMatchWonOn", { level: levelText }) : t("statusMatchWon");
+    } else {
+      status = levelText ? t("statusMatchLostOn", { level: levelText }) : t("statusMatchLost");
+    }
   }
   document.getElementById("status").textContent = status;
 

@@ -14,17 +14,39 @@ function seatedRoom() {
 }
 
 describe("match engine", () => {
-  it("deals 27 cards to each seat and hides other hands", () => {
+  it("deals 27 cards to each seat, hides other hands, and hides opponent counts above 10", () => {
     const room = seatedRoom();
     assert.equal(room.hands.every((h) => h.length === 27), true);
     const view = engine.viewFor(room, "p1");
     assert.equal(view.hand.length, 27);
-    assert.equal(view.seats[1].count, 27);
+    assert.equal(view.seats[0].count, 27);
+    assert.equal(view.seats[1].count, null);
+    assert.equal(view.seats[2].count, null);
+    assert.equal(view.seats[3].count, null);
     assert.equal("hand" in view.seats[1], false);
     const dumped = JSON.stringify(view);
     for (const card of room.hands[1]) {
       assert.equal(dumped.includes(card.id), false);
     }
+  });
+
+  it("reveals opponent card counts only when 10 or fewer cards remain", () => {
+    const room = seatedRoom();
+    room.hands[1] = room.hands[1].slice(0, 11);
+    room.hands[2] = room.hands[2].slice(0, 10);
+    room.hands[3] = room.hands[3].slice(0, 1);
+
+    const view = engine.viewFor(room, "p1");
+    assert.equal(view.seats[0].count, 27);
+    assert.equal(view.seats[1].count, null);
+    assert.equal(view.seats[2].count, 10);
+    assert.equal(view.seats[3].count, 1);
+
+    room.hands[3] = [];
+    room.finishOrder = [3];
+    const viewFinished = engine.viewFor(room, "p1");
+    assert.equal(viewFinished.seats[3].count, 0);
+    assert.equal(viewFinished.seats[3].finished, 0);
   });
 
   it("rejects an illegal combination and a play out of turn", () => {
@@ -177,5 +199,282 @@ describe("match engine", () => {
     const ok = engine.applyTribute(r2, 0, "lvl-s3");
     assert.equal(ok.ok, true);
     assert.equal(r2.phase, "playing");
+  });
+
+  function finishHandWithOrder(room, [first, second, third, fourth]) {
+    room.phase = "playing";
+    room.finishOrder = [];
+    room.passesInRow = 0;
+    room.trick = {
+      leader: first,
+      current: null,
+      plays: [null, null, null, null],
+      lastPlayer: null,
+    };
+    room.hands[first] = [{ id: `c-${first}-1`, rank: 3, suit: "S", deck: 0 }];
+    room.hands[second] = [{ id: `c-${second}-1`, rank: 4, suit: "S", deck: 0 }];
+    room.hands[third] = [{ id: `c-${third}-1`, rank: 5, suit: "S", deck: 0 }];
+    room.hands[fourth] = [
+      { id: `c-${fourth}-1`, rank: 6, suit: "S", deck: 0 },
+      { id: `c-${fourth}-2`, rank: 7, suit: "S", deck: 0 },
+    ];
+
+    room.turn = first;
+    assert.equal(engine.playCards(room, first, [`c-${first}-1`]).ok, true);
+    room.trick.current = null;
+    room.turn = second;
+    assert.equal(engine.playCards(room, second, [`c-${second}-1`]).ok, true);
+
+    if (room.phase === "playing") {
+      room.trick.current = null;
+      room.turn = third;
+      assert.equal(engine.playCards(room, third, [`c-${third}-1`]).ok, true);
+    }
+    assert.deepEqual(room.finishOrder, [first, second, third, fourth]);
+  }
+
+  it("tracks A1 -> A2 -> A3 -> 2 reset and non-Ace hands while at Ace", () => {
+    const room = seatedRoom();
+    // Team 1 (seats 0, 2) at K (13) wins 1-2 -> lands on A1 (does not win match immediately)
+    room.levels = [13, 5];
+    room.aceAttempts = [0, 0];
+    room.declaringTeam = 0;
+    room.handLevel = 13;
+    finishHandWithOrder(room, [0, 2, 1, 3]);
+    assert.equal(room.phase, "handOver");
+    assert.equal(room.lastResult.matchWon, false);
+    assert.deepEqual(room.levels, [14, 5]);
+    assert.deepEqual(room.aceAttempts, [1, 0]);
+    assert.equal(room.declaringTeam, 0);
+    assert.equal(room.handLevel, 14);
+    let view = engine.viewFor(room, "p1");
+    assert.deepEqual(view.levels, ["A1", "5"]);
+    assert.equal(view.handLevelLabel, "A1");
+
+    // A1 attempt: Team 1 finishes 1-4 -> stays on Ace, advances A1 -> A2
+    finishHandWithOrder(room, [0, 1, 3, 2]);
+    assert.equal(room.phase, "handOver");
+    assert.equal(room.lastResult.matchWon, false);
+    assert.equal(room.lastResult.stayedOnAce, true);
+    assert.equal(room.lastResult.aceAdvancedFrom, "A1");
+    assert.equal(room.lastResult.aceAdvancedTo, "A2");
+    assert.deepEqual(room.aceAttempts, [2, 0]);
+    view = engine.viewFor(room, "p1");
+    assert.deepEqual(view.levels, ["A2", "5"]);
+    assert.equal(view.handLevelLabel, "A2");
+
+    // A2 attempt: Team 2 (seats 1, 3) wins 1-2 -> Team 1 advances A2 -> A3, Team 2 climbs 5 -> 8
+    finishHandWithOrder(room, [1, 3, 0, 2]);
+    assert.equal(room.phase, "handOver");
+    assert.deepEqual(room.levels, [14, 8]);
+    assert.deepEqual(room.aceAttempts, [3, 0]);
+    assert.equal(room.declaringTeam, 1);
+    assert.equal(room.handLevel, 8);
+    assert.equal(room.lastResult.aceAdvancedTeam, 0);
+    assert.equal(room.lastResult.aceAdvancedFrom, "A2");
+    assert.equal(room.lastResult.aceAdvancedTo, "A3");
+    view = engine.viewFor(room, "p1");
+    assert.deepEqual(view.levels, ["A3", "8"]);
+    assert.equal(view.handLevelLabel, "8");
+
+    // Non-Ace hand (Team 2 declaring at 8): Team 2 wins again -> Team 1 stays at A3 (not burned!)
+    finishHandWithOrder(room, [1, 0, 3, 2]);
+    assert.deepEqual(room.levels, [14, 10]);
+    assert.deepEqual(room.aceAttempts, [3, 0]);
+    assert.equal(room.declaringTeam, 1);
+    assert.equal(room.handLevel, 10);
+
+    // Non-Ace hand (Team 2 declaring at 10): Team 1 wins 1-2 -> does NOT win match, keeps A3, takes Ace lead
+    finishHandWithOrder(room, [0, 2, 1, 3]);
+    assert.equal(room.phase, "handOver");
+    assert.equal(room.lastResult.matchWon, false);
+    assert.equal(room.lastResult.tookAceLead, true);
+    assert.deepEqual(room.levels, [14, 10]);
+    assert.deepEqual(room.aceAttempts, [3, 0]);
+    assert.equal(room.declaringTeam, 0);
+    assert.equal(room.handLevel, 14);
+    view = engine.viewFor(room, "p1");
+    assert.deepEqual(view.levels, ["A3", "10"]);
+    assert.equal(view.handLevelLabel, "A3");
+
+    // A3 attempt: Team 1 finishes 1-4 -> fails A3 and resets to level 2
+    finishHandWithOrder(room, [0, 1, 3, 2]);
+    assert.equal(room.phase, "handOver");
+    assert.equal(room.lastResult.matchWon, false);
+    assert.equal(room.lastResult.aceResetTeam, 0);
+    assert.deepEqual(room.levels, [2, 10]);
+    assert.deepEqual(room.aceAttempts, [0, 0]);
+    assert.equal(room.declaringTeam, 0);
+    assert.equal(room.handLevel, 2);
+    view = engine.viewFor(room, "p1");
+    assert.deepEqual(view.levels, ["2", "10"]);
+    assert.equal(view.handLevelLabel, "2");
+  });
+
+  it("resets A3 back to 2 when opponents win the declaring Ace hand, and wins match on 1-2 or 1-3 at Ace", () => {
+    const room = seatedRoom();
+    // Team 1 on A3 loses hand to Team 2 -> Team 1 resets to 2, Team 2 climbs
+    room.levels = [14, 6];
+    room.aceAttempts = [3, 0];
+    room.declaringTeam = 0;
+    room.handLevel = 14;
+    finishHandWithOrder(room, [1, 3, 0, 2]);
+    assert.equal(room.phase, "handOver");
+    assert.equal(room.lastResult.aceResetTeam, 0);
+    assert.deepEqual(room.levels, [2, 9]);
+    assert.deepEqual(room.aceAttempts, [0, 0]);
+    assert.equal(room.handLevel, 9);
+
+    // Team 1 on A2 wins 1-3 -> wins the match on A2!
+    const roomWin = seatedRoom();
+    roomWin.levels = [14, 7];
+    roomWin.aceAttempts = [2, 0];
+    roomWin.declaringTeam = 0;
+    roomWin.handLevel = 14;
+    finishHandWithOrder(room, [0, 1, 2, 3]); // sanity: non-Ace Team 1 at 2 just climbs
+    assert.equal(room.phase, "handOver");
+
+    finishHandWithOrder(roomWin, [0, 1, 2, 3]);
+    assert.equal(roomWin.phase, "matchOver");
+    assert.equal(roomWin.winnerTeam, 0);
+    assert.equal(roomWin.lastResult.matchWon, true);
+    assert.equal(roomWin.lastResult.wonOnAceAttempt, 2);
+    const winView = engine.viewFor(roomWin, "p1");
+    assert.deepEqual(winView.levels, ["A2", "7"]);
+    assert.equal(winView.handLevelLabel, "A2");
+
+    // Backwards compatibility for legacy saved room without aceAttempts or declaringTeam
+    const legacy = seatedRoom();
+    delete legacy.aceAttempts;
+    delete legacy.declaringTeam;
+    legacy.levels = [14, 4];
+    legacy.handLevel = 14;
+    legacy.lastResult = { winnerTeam: 0 };
+    const legacyView = engine.viewFor(legacy, "p1");
+    assert.deepEqual(legacyView.levels, ["A1", "4"]);
+    assert.equal(legacyView.handLevelLabel, "A1");
+    assert.deepEqual(legacyView.aceAttempts, [1, 0]);
+  });
+
+  it("exposes public tribute-given card graphics, keeps returns private, and clears after trick 1", () => {
+    const room = engine.createRoom("TGFX");
+    engine.sit(room, { id: "p0", name: "Ada" }, 0);
+    engine.sit(room, { id: "p1", name: "Bob" }, 1);
+    engine.sit(room, { id: "p2", name: "Cara" }, 2);
+    engine.sit(room, { id: "p3", name: "Dan" }, 3);
+    engine.startMatch(room, "p0", { fillEmpty: false });
+
+    // Simulate single tribute: seat 3 pays seat 0 (banker), seats 1 and 2 are observers
+    room.handLevel = 4;
+    room.lastResult = {
+      banker: 0,
+      follower: 1,
+      third: 2,
+      last: 3,
+      winnerTeam: 0,
+      gain: 2,
+      partnerPlace: 3,
+      dwellers: [3],
+      finishOrder: [0, 1, 2, 3],
+      matchWon: false,
+    };
+    do {
+      room.handNumber = 1;
+      engine.startHand(room);
+    } while (room.phase !== "tributePay");
+
+    room.hands[3] = [
+      { id: "dan-rj", rank: "RJ", suit: "J", deck: 0 },
+      { id: "dan-5c", rank: 5, suit: "C", deck: 0 },
+    ];
+    room.hands[0] = [
+      { id: "ada-6d", rank: 6, suit: "D", deck: 0 },
+      { id: "ada-as", rank: 14, suit: "S", deck: 0 },
+    ];
+    room.hands[1] = [{ id: "bob-7s", rank: 7, suit: "S", deck: 0 }];
+    room.hands[2] = [{ id: "cara-8h", rank: 8, suit: "H", deck: 0 }];
+
+    // Dan pays Red Joker as tribute to Ada
+    assert.equal(engine.applyTribute(room, 3, "dan-rj").ok, true);
+    assert.equal(room.phase, "tributeReturn");
+
+    // All players (including non-participant Bob) see the public tribute card graphic
+    const bobViewReturn = engine.viewFor(room, "p1");
+    assert.ok(bobViewReturn.tribute);
+    assert.equal(bobViewReturn.tribute.exchanges.length, 1);
+    assert.equal(bobViewReturn.tribute.exchanges[0].from, 3);
+    assert.equal(bobViewReturn.tribute.exchanges[0].to, 0);
+    assert.equal(bobViewReturn.tribute.exchanges[0].tribute.id, "dan-rj");
+    assert.equal(bobViewReturn.tribute.exchanges[0].tribute.rank, "RJ");
+
+    // Ada returns 6♦ to Dan -> moves to playing (trick 1)
+    assert.equal(engine.applyReturn(room, 0, "ada-6d").ok, true);
+    assert.equal(room.phase, "playing");
+
+    // During start of playing (trick 1), tribute card remains visible to everyone, return stays private
+    const adaViewPlay = engine.viewFor(room, "p0");
+    const danViewPlay = engine.viewFor(room, "p3");
+    const bobViewPlay = engine.viewFor(room, "p1");
+    assert.equal(adaViewPlay.tribute.exchanges[0].tribute.id, "dan-rj");
+    assert.equal(adaViewPlay.tribute.exchanges[0].returned.id, "ada-6d");
+    assert.equal(danViewPlay.tribute.exchanges[0].returned.id, "ada-6d");
+    assert.equal(bobViewPlay.tribute.exchanges[0].tribute.id, "dan-rj");
+    assert.deepEqual(bobViewPlay.tribute.exchanges[0].returned, { hidden: true });
+
+    // Completing trick 1 (lead + 3 passes) clears the tribute graphic cleanly
+    assert.equal(room.turn, 3);
+    assert.equal(engine.playCards(room, 3, ["dan-5c"]).ok, true);
+    assert.equal(engine.passTurn(room, 0).ok, true);
+    assert.equal(engine.passTurn(room, 1).ok, true);
+    assert.equal(engine.passTurn(room, 2).ok, true);
+    assert.equal(engine.viewFor(room, "p1").tribute, null);
+  });
+
+  it("uses 过牌 in Simplified Chinese with no 不出 remaining and localizes Ace/tribute keys in all 5 languages", () => {
+    const i18n = require("../public/i18n");
+    const zh = i18n.DICT["zh-CN"];
+    assert.equal(zh.passBtn, "过牌");
+    assert.equal(zh.passChip, "过牌");
+    assert.match(zh.logPassed, /过牌/);
+    assert.match(zh.noBeatingPlay, /过牌/);
+    assert.match(zh.rulesBody, /过牌/);
+    assert.match(zh.errors["You cannot pass when leading a trick."], /过牌/);
+    assert.equal(JSON.stringify(zh).includes("不出"), false);
+
+    const requiredKeys = [
+      "tributeGivenTitle",
+      "tributeDoubleTitle",
+      "tributeResistedTitle",
+      "tributeResistedDetail",
+      "tributeReturnedLabel",
+      "tributeReturnedHidden",
+      "logTeamWonMatchOn",
+      "logStayedOnAce",
+      "logAceFailedAttempt",
+      "logAceResetPartnerLast",
+      "logAceResetLost",
+      "logTookAceLead",
+      "statusHandOverTo",
+      "statusHandOverStayedAce",
+      "statusHandOverAceReset",
+      "statusHandOverAceLead",
+      "statusMatchWonOn",
+      "statusMatchLostOn",
+    ];
+    for (const lang of ["en", "zh-CN", "fr", "de", "es"]) {
+      i18n.setLang(lang);
+      for (const key of requiredKeys) {
+        assert.ok(i18n.DICT[lang][key], `Missing ${key} in ${lang}`);
+      }
+      const stayed = i18n.tLog(
+        { key: "stayedOnAce", params: { team: 0, from: "A1", level: "A2" } },
+        14
+      );
+      assert.match(stayed, /A1/);
+      assert.match(stayed, /A2/);
+      const won = i18n.tLog({ key: "teamWonMatch", params: { team: 0, level: "A3" } }, 14);
+      assert.match(won, /A3/);
+    }
+    i18n.setLang("en");
   });
 });

@@ -31,15 +31,14 @@ This table follows the public Guandan rules summarized on [Wikipedia](https://en
 - First player out wins the hand for their team; play continues until places are known
 - Level gains: partner 2nd = +3, partner 3rd = +2, partner last = +1, capped at Ace
 - Tribute after the first hand, including double tribute and resistance when a dweller holds both red jokers
-- A team on Ace wins the match by finishing first with their partner not last
+- Other players' card counts are hidden until they have 10 or fewer cards remaining
+- A team reaching Ace begins at `A1` and wins the match by finishing 1st with their partner 2nd or 3rd on their declaring Ace hand; failing an Ace attempt (finishing 1–4 or losing the hand) advances `A1` → `A2` → `A3`, and failing `A3` resets that team back to level `2`
 
 ## Deliberate simplifications
 
 - The first lead of a match is chosen at random instead of the cut-and-count ritual
-- Card counts are always visible, which covers the usual "report at 10 or fewer" rule
 - The server chooses the combination interpretation for the selected cards
 - If a tribute receiver has no card of 10 or lower, any card may be returned
-- There is no "three failed Ace attempts, drop back to 2" house rule
 - Bots play a simple legal strategy; they are for filling seats, not for strong partnership play
 
 ## Tests

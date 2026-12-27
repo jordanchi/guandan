@@ -10,6 +10,7 @@ const {
   nextSeat,
   addLevels,
   levelLabel,
+  teamLevelLabel,
   cardLabel,
 } = require("./cards");
 const {
@@ -36,6 +37,8 @@ function createRoom(code) {
     hostId: null,
     hands: [[], [], [], []],
     levels: [2, 2],
+    aceAttempts: [0, 0],
+    declaringTeam: null,
     handLevel: 2,
     handNumber: 0,
     leader: 0,
@@ -48,6 +51,43 @@ function createRoom(code) {
     log: [],
     passesInRow: 0,
   };
+}
+
+function readAceState(room) {
+  const levels = Array.isArray(room.levels) && room.levels.length === 2 ? room.levels : [2, 2];
+  const rawAttempts = Array.isArray(room.aceAttempts) && room.aceAttempts.length === 2
+    ? room.aceAttempts
+    : [levels[0] === 14 ? 1 : 0, levels[1] === 14 ? 1 : 0];
+  const aceAttempts = [0, 1].map((t) => {
+    if (levels[t] !== 14) return 0;
+    const n = Number(rawAttempts[t]);
+    return n >= 1 && n <= 3 ? n : 1;
+  });
+  let declaringTeam =
+    room.declaringTeam === 0 || room.declaringTeam === 1 || room.declaringTeam === null
+      ? room.declaringTeam
+      : room.lastResult && (room.lastResult.winnerTeam === 0 || room.lastResult.winnerTeam === 1)
+        ? room.lastResult.winnerTeam
+        : null;
+  if (declaringTeam === null && room.handLevel === 14) {
+    if (levels[0] === 14 && levels[1] !== 14) declaringTeam = 0;
+    else if (levels[1] === 14 && levels[0] !== 14) declaringTeam = 1;
+  }
+  return { aceAttempts, declaringTeam };
+}
+
+function ensureAceState(room) {
+  const { aceAttempts, declaringTeam } = readAceState(room);
+  room.aceAttempts = aceAttempts;
+  room.declaringTeam = declaringTeam;
+}
+
+function currentHandLevelLabel(room) {
+  const { aceAttempts, declaringTeam } = readAceState(room);
+  if (room.handLevel === 14 && declaringTeam != null && room.levels[declaringTeam] === 14) {
+    return teamLevelLabel(14, aceAttempts[declaringTeam]);
+  }
+  return levelLabel(room.handLevel);
 }
 
 function pushLog(room, text, key = null, params = null) {
@@ -212,6 +252,8 @@ function startMatch(room, playerId, { fillEmpty = true } = {}) {
     return { error: "All four seats must be filled." };
   }
   room.levels = [2, 2];
+  room.aceAttempts = [0, 0];
+  room.declaringTeam = null;
   room.handLevel = 2;
   room.handNumber = 0;
   room.winnerTeam = null;
@@ -222,6 +264,7 @@ function startMatch(room, playerId, { fillEmpty = true } = {}) {
 }
 
 function startHand(room, { firstHand = false } = {}) {
+  ensureAceState(room);
   room.handNumber += 1;
   room.hands = dealHands().map((hand) => sortHand(hand, room.handLevel));
   room.finishOrder = [];
@@ -231,11 +274,12 @@ function startHand(room, { firstHand = false } = {}) {
   for (let i = 0; i < 4; i++) {
     room.hands[i] = sortHand(room.hands[i], room.handLevel);
   }
+  const dealtLevelLabel = currentHandLevelLabel(room);
   pushLog(
     room,
-    `Hand ${room.handNumber} dealt. Level cards are ${levelLabel(room.handLevel)}s.`,
+    `Hand ${room.handNumber} dealt. Current level: ${dealtLevelLabel}.`,
     "handDealt",
-    { handNumber: room.handNumber, level: levelLabel(room.handLevel) }
+    { handNumber: room.handNumber, level: dealtLevelLabel }
   );
 
   if (firstHand || room.handNumber === 1 || !room.lastResult) {
@@ -284,9 +328,24 @@ function setupTribute(room) {
   const follower = result.follower;
   const payers = dwellers.filter((seat) => room.hands[seat]);
 
-  const resist = payers.some((seat) => holdsBothRedJokers(room.hands[seat]));
-  if (resist) {
-    room.tribute = { resisted: true, pendingPayments: [], pendingReturns: [], exchanges: [] };
+  const resistors = payers.filter((seat) => holdsBothRedJokers(room.hands[seat]));
+  if (resistors.length > 0) {
+    room.tribute = {
+      resisted: true,
+      resistedBy: resistors,
+      resistedCards: resistors.map((seat) => ({
+        seat,
+        cards: room.hands[seat]
+          .filter((c) => c.rank === "RJ")
+          .slice(0, 2)
+          .map(publicCard),
+      })),
+      pendingPayments: [],
+      pendingReturns: [],
+      offers: [],
+      exchanges: [],
+      dismissed: false,
+    };
     room.phase = "playing";
     beginTrick(room, banker);
     pushLog(
@@ -300,12 +359,15 @@ function setupTribute(room) {
 
   room.tribute = {
     resisted: false,
+    resistedBy: [],
+    resistedCards: [],
     banker,
     follower,
     pendingPayments: [...payers],
     offers: [],
     exchanges: [],
     pendingReturns: [],
+    dismissed: false,
   };
   room.phase = "tributePay";
   room.turn = payers[0];
@@ -332,7 +394,7 @@ function applyTribute(room, seat, cardId) {
   if (!legal.some((c) => c.id === card.id)) {
     return { error: "Give your highest non-wild card as tribute." };
   }
-  room.tribute.offers.push({ from: seat, cardId: card.id });
+  room.tribute.offers.push({ from: seat, cardId: card.id, card: publicCard(card) });
   room.tribute.pendingPayments = room.tribute.pendingPayments.filter((s) => s !== seat);
   if (room.tribute.pendingPayments.length === 0) {
     finalizeTributePayments(room);
@@ -397,9 +459,12 @@ function finalizeTributePayments(room) {
 
   room.tribute = {
     resisted: false,
+    resistedBy: [],
+    resistedCards: [],
     banker,
     follower,
     pendingPayments: [],
+    offers: [],
     exchanges: assignments.map((ex) => ({
       from: ex.from,
       to: ex.to,
@@ -407,6 +472,7 @@ function finalizeTributePayments(room) {
       returned: null,
     })),
     pendingReturns: assignments.map((ex) => ex.to),
+    dismissed: false,
   };
   room.phase = "tributeReturn";
   room.turn = assignments[0].to;
@@ -590,6 +656,9 @@ function advanceAfterAction(room, seat) {
 }
 
 function endTrick(room) {
+  if (room.tribute && !room.tribute.dismissed) {
+    room.tribute.dismissed = true;
+  }
   let leader = room.trick.lastPlayer;
   if (leader == null) leader = room.leader;
   if (room.hands[leader].length === 0) {
@@ -617,6 +686,7 @@ function endTrick(room) {
 }
 
 function endHand(room) {
+  ensureAceState(room);
   const remaining = [0, 1, 2, 3].filter((s) => !room.finishOrder.includes(s));
   remaining.sort((a, b) => room.hands[a].length - room.hands[b].length);
   for (const seat of remaining) room.finishOrder.push(seat);
@@ -637,16 +707,70 @@ function endHand(room) {
       ? [third, last]
       : [last];
 
-  const previousLevel = room.levels[winnerTeam];
+  const declaringTeam = room.declaringTeam;
+  const isAceAttemptHand =
+    declaringTeam !== null &&
+    room.handLevel === 14 &&
+    room.levels[declaringTeam] === 14;
+
   let matchWon = false;
-  if (previousLevel === 14) {
+  let stayedOnAce = false;
+  let tookAceLead = false;
+  let wonOnAceAttempt = null;
+  let winnerGain = 0;
+  let aceAdvancedTeam = null;
+  let aceAdvancedFrom = null;
+  let aceAdvancedTo = null;
+  let aceResetTeam = null;
+
+  if (isAceAttemptHand && winnerTeam === declaringTeam) {
+    const attemptBefore = room.aceAttempts[winnerTeam] || 1;
     if (partnerPlace !== 4) {
       matchWon = true;
+      wonOnAceAttempt = attemptBefore;
       room.winnerTeam = winnerTeam;
+    } else if (attemptBefore < 3) {
+      stayedOnAce = true;
+      room.aceAttempts[winnerTeam] = attemptBefore + 1;
+      aceAdvancedTeam = winnerTeam;
+      aceAdvancedFrom = teamLevelLabel(14, attemptBefore);
+      aceAdvancedTo = teamLevelLabel(14, attemptBefore + 1);
+    } else {
+      room.levels[winnerTeam] = 2;
+      room.aceAttempts[winnerTeam] = 0;
+      aceResetTeam = winnerTeam;
     }
   } else {
-    room.levels[winnerTeam] = addLevels(previousLevel, gain);
+    if (isAceAttemptHand && declaringTeam !== winnerTeam) {
+      const attemptBefore = room.aceAttempts[declaringTeam] || 1;
+      if (attemptBefore < 3) {
+        room.aceAttempts[declaringTeam] = attemptBefore + 1;
+        aceAdvancedTeam = declaringTeam;
+        aceAdvancedFrom = teamLevelLabel(14, attemptBefore);
+        aceAdvancedTo = teamLevelLabel(14, attemptBefore + 1);
+      } else {
+        room.levels[declaringTeam] = 2;
+        room.aceAttempts[declaringTeam] = 0;
+        aceResetTeam = declaringTeam;
+      }
+    }
+
+    if (room.levels[winnerTeam] < 14) {
+      const previousLevel = room.levels[winnerTeam];
+      const nextLevel = addLevels(previousLevel, gain);
+      room.levels[winnerTeam] = nextLevel;
+      if (nextLevel === 14) {
+        room.aceAttempts[winnerTeam] = 1;
+      }
+      winnerGain = gain;
+    } else {
+      tookAceLead = true;
+    }
   }
+
+  room.declaringTeam = winnerTeam;
+  room.handLevel = room.levels[winnerTeam];
+  const winnerLevelLabel = teamLevelLabel(room.levels[winnerTeam], room.aceAttempts[winnerTeam]);
 
   room.lastResult = {
     banker,
@@ -654,33 +778,74 @@ function endHand(room) {
     third,
     last,
     winnerTeam,
-    gain: previousLevel === 14 ? 0 : gain,
+    gain: winnerGain,
     partnerPlace,
     dwellers,
     finishOrder: [...room.finishOrder],
     matchWon,
-    stayedOnAce: previousLevel === 14 && partnerPlace === 4,
+    stayedOnAce,
+    tookAceLead,
+    wonOnAceAttempt,
+    winnerLevelLabel,
+    aceAdvancedTeam,
+    aceAdvancedFrom,
+    aceAdvancedTo,
+    aceResetTeam,
   };
-  room.handLevel = room.levels[winnerTeam];
   room.phase = matchWon ? "matchOver" : "handOver";
   room.trick = room.trick || { plays: [null, null, null, null], current: null };
   const teamName = teamLabel(winnerTeam);
   if (matchWon) {
-    pushLog(room, `${teamName} wins the match.`, "teamWonMatch", { team: winnerTeam });
-  } else if (room.lastResult.stayedOnAce) {
+    const attemptLabel = teamLevelLabel(14, wonOnAceAttempt);
+    pushLog(room, `${teamName} wins the match on ${attemptLabel}.`, "teamWonMatch", {
+      team: winnerTeam,
+      level: attemptLabel,
+    });
+  } else if (stayedOnAce) {
     pushLog(
       room,
-      `${teamName} finished first but stays on Ace because their partner was last.`,
+      `${teamName} finished first but partner was last — moves from ${aceAdvancedFrom} to ${aceAdvancedTo}.`,
       "stayedOnAce",
+      { team: winnerTeam, from: aceAdvancedFrom, level: aceAdvancedTo }
+    );
+  } else if (aceResetTeam === winnerTeam) {
+    pushLog(
+      room,
+      `${teamName} finished first (1–4) on A3 and resets to level 2.`,
+      "aceResetPartnerLast",
       { team: winnerTeam }
     );
   } else {
-    pushLog(
-      room,
-      `${teamName} wins the hand and rises ${gain} to ${levelLabel(room.levels[winnerTeam])}.`,
-      "teamWonHand",
-      { team: winnerTeam, gain, level: levelLabel(room.levels[winnerTeam]) }
-    );
+    if (tookAceLead) {
+      pushLog(
+        room,
+        `${teamName} wins the hand and takes the lead for ${winnerLevelLabel} next.`,
+        "tookAceLead",
+        { team: winnerTeam, level: winnerLevelLabel }
+      );
+    } else {
+      pushLog(
+        room,
+        `${teamName} wins the hand and rises ${winnerGain} to ${winnerLevelLabel}.`,
+        "teamWonHand",
+        { team: winnerTeam, gain: winnerGain, level: winnerLevelLabel }
+      );
+    }
+    if (aceResetTeam != null && aceResetTeam !== winnerTeam) {
+      pushLog(
+        room,
+        `${teamLabel(aceResetTeam)} failed A3 and resets to level 2.`,
+        "aceResetLost",
+        { team: aceResetTeam }
+      );
+    } else if (aceAdvancedTeam != null && aceAdvancedTeam !== winnerTeam) {
+      pushLog(
+        room,
+        `${teamLabel(aceAdvancedTeam)} failed ${aceAdvancedFrom} and moves to ${aceAdvancedTo}.`,
+        "aceFailedAttempt",
+        { team: aceAdvancedTeam, from: aceAdvancedFrom, level: aceAdvancedTo }
+      );
+    }
   }
 }
 
@@ -704,6 +869,7 @@ function endGame(room, playerId) {
 }
 
 function viewFor(room, playerId) {
+  const { aceAttempts, declaringTeam } = readAceState(room);
   const seat = findPlayerSeat(room, playerId);
   const you = seat === -1 ? null : seat;
   let tributeEligibleIds = null;
@@ -720,25 +886,40 @@ function viewFor(room, playerId) {
   ) {
     tributeEligibleIds = legalReturnCards(room.hands[you], room.handLevel).map((c) => c.id);
   }
+  const showTribute =
+    room.tribute &&
+    !room.tribute.dismissed &&
+    (room.phase === "tributePay" || room.phase === "tributeReturn" || room.phase === "playing");
   return {
     code: room.code,
     phase: room.phase,
     you,
     isHost: Boolean(room.hostId && room.hostId === playerId),
     handLevel: room.handLevel,
-    handLevelLabel: levelLabel(room.handLevel),
+    handLevelLabel: currentHandLevelLabel(room),
     handNumber: room.handNumber,
-    levels: room.levels.map(levelLabel),
+    levels: [
+      teamLevelLabel(room.levels[0], aceAttempts[0]),
+      teamLevelLabel(room.levels[1], aceAttempts[1]),
+    ],
+    aceAttempts,
+    declaringTeam,
     turn: room.turn,
     leader: room.leader,
     winnerTeam: room.winnerTeam,
     lastResult: room.lastResult,
     tributeEligibleIds,
-    tribute: room.tribute
+    tribute: showTribute
       ? {
-          resisted: room.tribute.resisted,
+          resisted: Boolean(room.tribute.resisted),
+          resistedBy: room.tribute.resistedBy || [],
+          resistedCards: room.tribute.resistedCards || [],
           pendingPayments: room.tribute.pendingPayments || [],
           pendingReturns: room.tribute.pendingReturns || [],
+          offers: (room.tribute.offers || []).map((o) => ({
+            from: o.from,
+            card: o.card || null,
+          })),
           exchanges: (room.tribute.exchanges || []).map((ex) => ({
             from: ex.from,
             to: ex.to,
@@ -751,16 +932,21 @@ function viewFor(room, playerId) {
           })),
         }
       : null,
-    seats: room.seats.map((player, i) => ({
-      seat: i,
-      name: player ? player.name : null,
-      bot: player ? player.bot : false,
-      connected: player ? player.connected : false,
-      count: room.hands[i] ? room.hands[i].length : 0,
-      team: teamOf(i),
-      partner: partnerOf(i),
-      finished: room.finishOrder.indexOf(i),
-    })),
+    seats: room.seats.map((player, i) => {
+      const rawCount = room.hands[i] ? room.hands[i].length : 0;
+      const isViewer = you != null && i === you;
+      const visibleCount = isViewer || rawCount <= 10 ? rawCount : null;
+      return {
+        seat: i,
+        name: player ? player.name : null,
+        bot: player ? player.bot : false,
+        connected: player ? player.connected : false,
+        count: visibleCount,
+        team: teamOf(i),
+        partner: partnerOf(i),
+        finished: room.finishOrder.indexOf(i),
+      };
+    }),
     hand: you == null ? [] : room.hands[you].map(publicCard),
     trick: room.trick
       ? {
