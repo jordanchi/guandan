@@ -47,13 +47,14 @@
             <span id="room-code" class="pill"></span>
           </div>
           <div class="levels">
-            <span><span id="lbl-team-1">Team 1</span> <b id="lvl-t1">2</b></span>
-            <span><span id="lbl-team-2">Team 2</span> <b id="lvl-t2">2</b></span>
+            <span class="team-score t1"><span class="team-dot" aria-hidden="true"></span><span id="lbl-team-1">Red</span> <b id="lvl-t1">2</b></span>
+            <span class="team-score t2"><span class="team-dot" aria-hidden="true"></span><span id="lbl-team-2">Blue</span> <b id="lvl-t2">2</b></span>
             <span><span id="lbl-hand-level">Level</span> <b id="hand-level">2</b></span>
           </div>
           <div class="topbar-right">
             <select id="table-lang-select" class="lang-select" aria-label="Language"></select>
             <div id="turn-banner" class="turn"></div>
+            <button id="leave-game" class="secondary">Leave game</button>
             <button id="end-game" class="danger" hidden>End game</button>
           </div>
         </header>
@@ -76,7 +77,6 @@
         <div id="drag-ghost" class="card drag-ghost" hidden></div>
         <div class="actions">
           <button id="deselect">Deselect all</button>
-          <button id="hint">Hint</button>
           <button id="pass">Pass</button>
           <button id="play" class="primary">Play</button>
           <button id="start" class="primary" hidden>Start match</button>

@@ -73,9 +73,9 @@ function applyStaticTranslations() {
   document.getElementById("lbl-team-1").textContent = t("team1");
   document.getElementById("lbl-team-2").textContent = t("team2");
   document.getElementById("lbl-hand-level").textContent = t("levelLabel");
+  document.getElementById("leave-game").textContent = t("leaveGame");
   document.getElementById("end-game").textContent = t("endGame");
   document.getElementById("deselect").textContent = t("deselectBtn");
-  document.getElementById("hint").textContent = t("hintBtn");
   document.getElementById("pass").textContent = t("passBtn");
   document.getElementById("start").textContent = t("startMatchBtn");
   document.getElementById("next").textContent = t("nextHandBtn");
@@ -109,6 +109,10 @@ function authHeaders(extra = {}) {
 }
 
 function returnToHome(notice, noticeKey = "") {
+  if (state.pollTimer) {
+    clearTimeout(state.pollTimer);
+    state.pollTimer = null;
+  }
   localStorage.removeItem("guandan-room");
   state.view = null;
   state.roomCode = null;
@@ -119,6 +123,8 @@ function returnToHome(notice, noticeKey = "") {
   drag = null;
   hideGhost();
   clearDropTargets();
+  const felt = document.querySelector(".felt");
+  if (felt) felt.classList.remove("your-turn");
   table.hidden = true;
   lobby.hidden = false;
   document.getElementById("code").value = "";
@@ -171,6 +177,8 @@ function onServerMessage(msg) {
     }
     render();
     schedulePoll(450);
+  } else if (msg.type === "left") {
+    returnToHome(t("leftGameNotice"), "leftGameNotice");
   } else if (msg.type === "ended") {
     if (!lobby.hidden && !state.view) return;
     if (msg.byHost) {
@@ -180,11 +188,6 @@ function onServerMessage(msg) {
     } else {
       returnToHome(t("hostEndedNotice"), "hostEndedNotice");
     }
-  } else if (msg.type === "hint") {
-    state.selected = new Set(msg.cardIds || []);
-    renderHand();
-    updateActions();
-    if (!msg.cardIds.length) showError(tableError, t("noBeatingPlay"));
   } else if (msg.type === "error") {
     if (
       state.autoRejoining &&
@@ -495,9 +498,9 @@ document.getElementById("deselect").onclick = () => {
   updateActions();
 };
 document.getElementById("pass").onclick = () => send({ type: "pass" });
-document.getElementById("hint").onclick = () => send({ type: "hint" });
 document.getElementById("start").onclick = () => send({ type: "start", fillEmpty: true });
 document.getElementById("next").onclick = () => send({ type: "nextHand" });
+document.getElementById("leave-game").onclick = () => send({ type: "leaveGame" });
 document.getElementById("end-game").onclick = () => send({ type: "endGame" });
 
 function seatEl(view, absoluteSeat) {
@@ -572,7 +575,7 @@ function renderLobbyTeams(view, container) {
     const isFull = humans.length >= 2;
 
     const card = document.createElement("div");
-    card.className = `team-card${isMine ? " mine" : ""}`;
+    card.className = `team-card ${teamIdx === 0 ? "t1" : "t2"}${isMine ? " mine" : ""}`;
 
     const head = document.createElement("div");
     head.className = "team-card-head";
@@ -784,6 +787,7 @@ function renderCenter(view) {
   const plays = document.getElementById("center-plays");
   plays.innerHTML = "";
   const label = document.getElementById("trick-label");
+  label.className = "trick-label";
   renderTributeBanner(view);
   if (view.phase === "lobby") {
     label.textContent = t("waitingLobbyCenter");
@@ -795,20 +799,45 @@ function renderCenter(view) {
   } else if (view.phase === "tributeReturn") {
     label.textContent = t("tributeCenter");
   } else if (view.trick?.current) {
-    label.textContent = tCombo(view.trick.current, view.handLevel);
+    const comboText = tCombo(view.trick.current, view.handLevel);
+    if (view.trick.lastPlayer != null) {
+      label.className = "trick-label last-play-pill";
+      label.textContent = t("lastPlayLabel", {
+        name: seatDisplayName(view, view.trick.lastPlayer),
+        combo: comboText,
+      });
+    } else {
+      label.textContent = comboText;
+    }
   } else if (view.phase === "playing") {
     label.textContent = t("leadCenter");
   } else if (view.phase === "handOver" || view.phase === "matchOver") {
     label.textContent = view.phase === "matchOver" ? t("matchOverCenter") : t("handOverCenter");
   }
   if (!view.trick) return;
+  const lastPlayer = view.trick.lastPlayer;
   view.trick.plays.forEach((play, seat) => {
     if (!play) return;
+    const isLastPlay = play.type === "play" && lastPlayer === seat;
     const wrap = document.createElement("div");
-    wrap.style.textAlign = "center";
+    wrap.className = `center-play${
+      isLastPlay
+        ? " last-play"
+        : play.type === "pass"
+          ? " pass-play"
+          : " stale-play"
+    }`;
     const title = document.createElement("div");
-    title.className = "meta";
-    title.textContent = view.seats[seat].name || `${t("emptySeat")} ${seat + 1}`;
+    title.className = "center-play-head";
+    const nameEl = document.createElement("span");
+    nameEl.textContent = seatDisplayName(view, seat);
+    title.appendChild(nameEl);
+    if (isLastPlay) {
+      const badge = document.createElement("span");
+      badge.className = "last-play-badge";
+      badge.textContent = t("lastPlayBadge");
+      title.appendChild(badge);
+    }
     wrap.appendChild(title);
     if (play.type === "pass") {
       const chip = document.createElement("div");
@@ -817,9 +846,7 @@ function renderCenter(view) {
       wrap.appendChild(chip);
     } else {
       const row = document.createElement("div");
-      row.style.display = "flex";
-      row.style.gap = "2px";
-      row.style.justifyContent = "center";
+      row.className = "center-play-cards";
       play.cards.forEach((card) => row.appendChild(cardNode(card, { small: true })));
       wrap.appendChild(row);
     }
@@ -1156,13 +1183,20 @@ function render() {
 
   const myTurn = view.you != null && view.turn === view.you;
   const playing = view.phase === "playing";
+  const paying = view.phase === "tributePay" && Boolean(view.tribute?.pendingPayments?.includes(view.you));
+  const returning = view.phase === "tributeReturn" && Boolean(view.tribute?.pendingReturns?.includes(view.you));
+  const isMyAction = (playing && myTurn) || paying || returning;
+
+  const feltEl = document.querySelector(".felt");
+  if (feltEl) feltEl.classList.toggle("your-turn", isMyAction);
+
   let status = "";
   if (view.phase === "lobby") status = t("statusLobby");
-  else if (view.phase === "tributePay" && view.tribute?.pendingPayments?.includes(view.you)) {
+  else if (paying) {
     status = t("statusTributePay");
   } else if (view.phase === "tributePay") {
     status = t("statusTributeWait");
-  } else if (view.phase === "tributeReturn" && view.tribute?.pendingReturns?.includes(view.you)) {
+  } else if (returning) {
     status = t("statusTributeReturn");
   } else if (view.phase === "tributeReturn") {
     status = t("statusTributeWait");
@@ -1179,10 +1213,14 @@ function render() {
       status = levelText ? t("statusMatchLostOn", { level: levelText }) : t("statusMatchLost");
     }
   }
-  document.getElementById("status").textContent = status;
+  const statusEl = document.getElementById("status");
+  statusEl.textContent = status;
+  statusEl.classList.toggle("your-turn", isMyAction);
 
   const turnName = view.phase === "playing" ? view.seats[view.turn]?.name : localizedPhase(view.phase);
-  document.getElementById("turn-banner").textContent = turnName ? `${t("nowPrefix")}: ${turnName}` : "";
+  const bannerEl = document.getElementById("turn-banner");
+  bannerEl.textContent = turnName ? `${t("nowPrefix")}: ${turnName}` : "";
+  bannerEl.classList.toggle("your-turn", isMyAction);
 
   const log = document.getElementById("log");
   log.innerHTML = "";
@@ -1212,9 +1250,9 @@ function updateActions() {
   else document.getElementById("play").textContent = t("playBtn");
   document.getElementById("deselect").disabled = state.selected.size === 0;
   document.getElementById("pass").disabled = !(playing && myTurn && view.trick?.current);
-  document.getElementById("hint").disabled = !(playing && myTurn);
   document.getElementById("start").hidden = !(view.phase === "lobby" && isHost);
   document.getElementById("next").hidden = !(view.phase === "handOver" && isHost);
+  document.getElementById("leave-game").hidden = view.you == null;
   document.getElementById("end-game").hidden = !isHost;
 }
 

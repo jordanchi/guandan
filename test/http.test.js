@@ -149,14 +149,17 @@ describe("http and ws session transport", () => {
     assert.equal(resumed.status, 200);
     assert.equal(resumed.body.token, actorToken);
 
-    const hint = await post("/api/message", { message: { type: "hint" } }, actorToken);
-    assert.equal(hint.status, 200);
-    const hintMsg = hint.body.messages.find((m) => m.type === "hint");
-    assert.ok(hintMsg);
+    // Hint action is removed and rejected as unknown action
+    const hintAttempt = await post("/api/message", { message: { type: "hint" } }, actorToken);
+    assert.equal(hintAttempt.status, 200);
+    assert.equal(hintAttempt.body.messages[0].type, "error");
+    assert.equal(hintAttempt.body.messages[0].message, "Unknown action.");
 
-    const action = hintMsg.cardIds.length
-      ? { type: "play", cardIds: hintMsg.cardIds }
-      : { type: "pass" };
+    const actorPoll = await poll(actorToken, 0);
+    const actorState = actorPoll.body.messages.find((m) => m.type === "state").state;
+    const action = actorState.trick?.current
+      ? { type: "pass" }
+      : { type: "play", cardIds: [actorState.hand[0].id] };
 
     const played = await post("/api/message", { message: action }, actorToken);
     assert.equal(played.status, 200);
@@ -279,16 +282,16 @@ describe("http and ws session transport", () => {
     assert.equal(joined2.body.messages[0].state.yourTeam, 1);
     assert.equal(joined2.body.messages[0].state.seats[joined2.body.messages[0].state.you].name, "Renée");
 
-    // José tries Team 2 -> full!
+    // José tries Blue -> full!
     const fullAttempt = await post(
       "/api/message",
       { message: { type: "join", code, name: "José", team: 1 } },
       p3.body.token
     );
     assert.equal(fullAttempt.body.messages[0].type, "error");
-    assert.equal(fullAttempt.body.messages[0].message, "Team 2 is full.");
+    assert.equal(fullAttempt.body.messages[0].message, "Blue is full.");
 
-    // José joins Team 1
+    // José joins Red
     const joined1 = await post(
       "/api/message",
       { message: { type: "join", code, name: "José", team: 0 } },
@@ -296,7 +299,7 @@ describe("http and ws session transport", () => {
     );
     assert.equal(joined1.body.messages[0].state.yourTeam, 0);
 
-    // Renée switches from Team 2 to Team 1 in the lobby
+    // Renée switches from Blue to Red in the lobby
     const switched = await post(
       "/api/message",
       { message: { type: "switchTeam", team: 0 } },
@@ -304,5 +307,54 @@ describe("http and ws session transport", () => {
     );
     assert.equal(switched.status, 200);
     assert.equal(switched.body.messages[0].state.yourTeam, 0);
+  });
+
+  it("supports Leave game over HTTP in lobby and mid-game with bot takeover, host transfer, and cleared session", async () => {
+    const hostConn = await post("/api/connect", { name: "Ada" });
+    const guestConn = await post("/api/connect", { name: "Bob" });
+
+    const created = await post(
+      "/api/message",
+      { message: { type: "create", name: "Ada" } },
+      hostConn.body.token
+    );
+    const code = created.body.messages[0].state.code;
+
+    await post(
+      "/api/message",
+      { message: { type: "join", code, name: "Bob" } },
+      guestConn.body.token
+    );
+
+    await post(
+      "/api/message",
+      { message: { type: "start", fillEmpty: true } },
+      hostConn.body.token
+    );
+
+    // Host leaves mid-game -> receives "left", session roomCode cleared, seat becomes Bot 1, host transfers to Bob
+    const leftRes = await post(
+      "/api/message",
+      { message: { type: "leaveGame" } },
+      hostConn.body.token
+    );
+    assert.equal(leftRes.status, 200);
+    assert.equal(leftRes.body.messages[0].type, "left");
+
+    // Host's subsequent poll does not rejoin or return room state
+    const afterLeavePoll = await poll(hostConn.body.token, 0);
+    assert.equal(afterLeavePoll.status, 200);
+    assert.equal(afterLeavePoll.body.version, 0);
+    assert.deepEqual(afterLeavePoll.body.messages, []);
+
+    // Bob sees the game still running, seat 0 replaced by Bot 1, and Bob is now host
+    const bobPoll = await poll(guestConn.body.token, 0);
+    assert.equal(bobPoll.status, 200);
+    const bobState = bobPoll.body.messages.find((m) => m.type === "state")?.state;
+    assert.ok(bobState);
+    assert.equal(bobState.phase, "playing");
+    assert.equal(bobState.seats[0].bot, true);
+    assert.equal(bobState.seats[0].name, "Bot 1");
+    assert.equal(bobState.isHost, true);
   });
 });

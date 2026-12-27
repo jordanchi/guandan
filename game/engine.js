@@ -105,7 +105,7 @@ function teamSeats(team) {
 }
 
 function teamLabel(team) {
-  return team === 1 ? "Team 2" : "Team 1";
+  return team === 1 ? "Blue" : "Red";
 }
 
 function occupiedSeats(room) {
@@ -184,7 +184,7 @@ function switchTeam(room, playerId, targetTeam) {
     return { error: "You can only switch teams before a hand starts." };
   }
   if (targetTeam !== 0 && targetTeam !== 1) {
-    return { error: "Pick Team 1 or Team 2." };
+    return { error: "Pick Red or Blue." };
   }
   const currentSeat = findPlayerSeat(room, playerId);
   if (currentSeat === -1) {
@@ -215,7 +215,7 @@ function leave(room, playerId) {
   const seat = findPlayerSeat(room, playerId);
   if (seat === -1) return;
   const name = room.seats[seat].name;
-  if (room.phase === "lobby" || room.phase === "handOver" || room.phase === "matchOver") {
+  if (room.phase === "lobby" || room.phase === "matchOver") {
     room.seats[seat] = null;
     pushLog(room, `${name} left the table.`, "leftTable", { name });
   } else {
@@ -226,6 +226,42 @@ function leave(room, playerId) {
     const nextHost = room.seats.find((s) => s && !s.bot);
     room.hostId = nextHost ? nextHost.id : null;
   }
+}
+
+function leaveGame(room, playerId) {
+  if (room.phase === "ended") {
+    return { ok: true, alreadyLeft: true };
+  }
+  const seat = findPlayerSeat(room, playerId);
+  if (seat === -1) {
+    return { ok: true, alreadyLeft: true };
+  }
+  const name = room.seats[seat].name;
+  if (room.phase === "lobby" || room.phase === "matchOver") {
+    room.seats[seat] = null;
+    pushLog(room, `${name} left the table.`, "leftTable", { name });
+  } else {
+    const botNames = ["Bot 1", "Bot 2", "Bot 3", "Bot 4"];
+    const botName = botNames[seat] || `Bot ${seat + 1}`;
+    room.seats[seat] = {
+      id: `bot-${crypto.randomBytes(12).toString("hex")}`,
+      name: botName,
+      bot: true,
+      connected: true,
+    };
+    pushLog(room, `${name} left the game. ${botName} took over.`, "leftGameBot", {
+      name,
+      botName,
+    });
+  }
+  if (room.hostId === playerId) {
+    const nextHost = room.seats.find((s) => s && !s.bot);
+    room.hostId = nextHost ? nextHost.id : null;
+  }
+  if (humanCount(room) === 0) {
+    room.phase = "ended";
+  }
+  return { ok: true, seat, roomEnded: room.phase === "ended" };
 }
 
 function fillBots(room) {
@@ -855,6 +891,7 @@ function nextHand(room, playerId) {
     const host = room.seats.find((s) => s && s.id === room.hostId);
     if (host && !host.bot) return { error: "Only the host can deal the next hand." };
   }
+  fillBots(room);
   startHand(room);
   return { ok: true };
 }
@@ -973,6 +1010,7 @@ module.exports = {
   sit,
   switchTeam,
   leave,
+  leaveGame,
   fillBots,
   startMatch,
   playCards,

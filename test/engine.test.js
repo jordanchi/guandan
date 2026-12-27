@@ -76,36 +76,81 @@ describe("match engine", () => {
     assert.ok(room.lastResult);
   });
 
-  it("lets players choose Team 1 or Team 2 when joining and switch teams in the lobby", () => {
+  it("lets players choose Red or Blue when joining and switch teams in the lobby", () => {
     const room = engine.createRoom("TEAM");
     const r1 = engine.sit(room, { id: "p1", name: "Ada" }, null, 0);
     assert.equal(r1.seat, 0);
     const r2 = engine.sit(room, { id: "p2", name: "Bob" }, null, 0);
     assert.equal(r2.seat, 2); // partner seat opposite seat 0
 
-    // Team 1 is now full
+    // Red is now full
     const full = engine.sit(room, { id: "p3", name: "Cara" }, null, 0);
-    assert.equal(full.error, "Team 1 is full.");
+    assert.equal(full.error, "Red is full.");
 
-    // Cara joins Team 2
+    // Cara joins Blue
     const r3 = engine.sit(room, { id: "p3", name: "Cara" }, null, 1);
     assert.equal(r3.seat, 1);
 
-    // Host Ada switches to Team 2 and remains host
+    // Host Ada switches to Blue and remains host
     const sw = engine.switchTeam(room, "p1", 1);
     assert.equal(sw.ok, true);
     assert.equal(sw.seat, 3);
     assert.equal(room.hostId, "p1");
     assert.equal(room.seats[0], null);
 
-    // Team 2 is now full, so Bob cannot switch to Team 2
+    // Blue is now full, so Bob cannot switch to Blue
     const swFull = engine.switchTeam(room, "p2", 1);
-    assert.equal(swFull.error, "Team 2 is full.");
+    assert.equal(swFull.error, "Blue is full.");
+
+    // Invalid team returns Red/Blue prompt
+    const badTeam = engine.switchTeam(room, "p2", 9);
+    assert.equal(badTeam.error, "Pick Red or Blue.");
 
     // Cannot switch teams once playing
     engine.startMatch(room, "p1", { fillEmpty: true });
     const midHand = engine.switchTeam(room, "p2", 1);
     assert.match(midHand.error, /before a hand starts/i);
+  });
+
+  it("lets any player leave in the lobby or mid-game with bot takeover and host transfer", () => {
+    // Lobby leave: host leaves -> seat vacated, host transfers to remaining human; last human leaves -> room ended
+    const lobbyRoom = engine.createRoom("LVLB");
+    engine.sit(lobbyRoom, { id: "p1", name: "Ada" }, null, 0);
+    engine.sit(lobbyRoom, { id: "p2", name: "Bob" }, null, 1);
+    assert.equal(lobbyRoom.hostId, "p1");
+
+    const hostLeft = engine.leaveGame(lobbyRoom, "p1");
+    assert.equal(hostLeft.ok, true);
+    assert.equal(lobbyRoom.seats[0], null);
+    assert.equal(lobbyRoom.hostId, "p2");
+    assert.equal(lobbyRoom.phase, "lobby");
+    assert.equal(lobbyRoom.log[lobbyRoom.log.length - 1].key, "leftTable");
+
+    const lastLeft = engine.leaveGame(lobbyRoom, "p2");
+    assert.equal(lastLeft.ok, true);
+    assert.equal(lastLeft.roomEnded, true);
+    assert.equal(lobbyRoom.phase, "ended");
+
+    // Active game leave: host leaves -> seat replaced by bot, host transfers to remaining human, bots can keep playing
+    const playRoom = engine.createRoom("LVPL");
+    engine.sit(playRoom, { id: "p1", name: "Ada" }, 0);
+    engine.sit(playRoom, { id: "p2", name: "Bob" }, 1);
+    engine.startMatch(playRoom, "p1", { fillEmpty: true });
+    assert.equal(playRoom.phase, "playing");
+    assert.equal(playRoom.hostId, "p1");
+
+    const midLeft = engine.leaveGame(playRoom, "p1");
+    assert.equal(midLeft.ok, true);
+    assert.equal(playRoom.phase, "playing");
+    assert.equal(playRoom.seats[0].bot, true);
+    assert.equal(playRoom.seats[0].name, "Bot 1");
+    assert.equal(playRoom.hostId, "p2");
+    assert.equal(playRoom.log[playRoom.log.length - 1].key, "leftGameBot");
+
+    // If Bob also leaves, no humans remain so the room ends cleanly
+    const bobLeft = engine.leaveGame(playRoom, "p2");
+    assert.equal(bobLeft.ok, true);
+    assert.equal(playRoom.phase, "ended");
   });
 
   it("keeps the tribute-giving step even for a single Red Joker and exposes only eligible cards", () => {
@@ -430,18 +475,36 @@ describe("match engine", () => {
     assert.equal(engine.viewFor(room, "p1").tribute, null);
   });
 
-  it("uses 过牌 in Simplified Chinese with no 不出 remaining and localizes Ace/tribute keys in all 5 languages", () => {
+  it("uses 过牌 in Simplified Chinese, Red/Blue teams, Leave game, Last play, and removes Hint across all 5 languages", () => {
+    const fs = require("node:fs");
+    const path = require("node:path");
     const i18n = require("../public/i18n");
     const zh = i18n.DICT["zh-CN"];
     assert.equal(zh.passBtn, "过牌");
     assert.equal(zh.passChip, "过牌");
     assert.match(zh.logPassed, /过牌/);
-    assert.match(zh.noBeatingPlay, /过牌/);
     assert.match(zh.rulesBody, /过牌/);
     assert.match(zh.errors["You cannot pass when leading a trick."], /过牌/);
     assert.equal(JSON.stringify(zh).includes("不出"), false);
 
+    // Verify Red/Blue team labels in all 5 languages
+    assert.deepEqual([i18n.DICT.en.team1, i18n.DICT.en.team2], ["Red", "Blue"]);
+    assert.deepEqual([i18n.DICT["zh-CN"].team1, i18n.DICT["zh-CN"].team2], ["红队", "蓝队"]);
+    assert.deepEqual([i18n.DICT.fr.team1, i18n.DICT.fr.team2], ["Rouge", "Bleu"]);
+    assert.deepEqual([i18n.DICT.de.team1, i18n.DICT.de.team2], ["Rot", "Blau"]);
+    assert.deepEqual([i18n.DICT.es.team1, i18n.DICT.es.team2], ["Rojo", "Azul"]);
+
+    // Verify HTML removes Hint button and adds Leave game button
+    const html = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
+    assert.equal(html.includes('id="hint"'), false);
+    assert.equal(html.includes('id="leave-game"'), true);
+
     const requiredKeys = [
+      "leaveGame",
+      "leftGameNotice",
+      "logLeftGameBot",
+      "lastPlayLabel",
+      "lastPlayBadge",
       "tributeGivenTitle",
       "tributeDoubleTitle",
       "tributeResistedTitle",
@@ -463,6 +526,8 @@ describe("match engine", () => {
     ];
     for (const lang of ["en", "zh-CN", "fr", "de", "es"]) {
       i18n.setLang(lang);
+      assert.equal("hintBtn" in i18n.DICT[lang], false, `hintBtn should be removed from ${lang}`);
+      assert.equal("noBeatingPlay" in i18n.DICT[lang], false, `noBeatingPlay should be removed from ${lang}`);
       for (const key of requiredKeys) {
         assert.ok(i18n.DICT[lang][key], `Missing ${key} in ${lang}`);
       }
@@ -474,6 +539,9 @@ describe("match engine", () => {
       assert.match(stayed, /A2/);
       const won = i18n.tLog({ key: "teamWonMatch", params: { team: 0, level: "A3" } }, 14);
       assert.match(won, /A3/);
+      const leftLog = i18n.tLog({ key: "leftGameBot", params: { name: "Ada", botName: "Bot 1" } }, 2);
+      assert.match(leftLog, /Ada/);
+      assert.match(leftLog, /Bot 1/);
     }
     i18n.setLang("en");
   });

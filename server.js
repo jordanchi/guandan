@@ -6,8 +6,7 @@ const http = require("http");
 const express = require("express");
 const { WebSocketServer } = require("ws");
 const engine = require("./game/engine");
-const { stepBot, tableContext } = require("./game/bot");
-const { suggestPlay } = require("./game/combos");
+const { stepBot } = require("./game/bot");
 const { sql, withTransaction, initDb } = require("./game/db");
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -259,20 +258,6 @@ async function createPersistedRoom(meta, ip, team = 0) {
   return { error: "Could not allocate a table code. Please try again." };
 }
 
-async function readRoom(code) {
-  const rows = await sql(
-    "select code, version, state, next_bot_at from guandan_rooms where code = $1",
-    [code]
-  );
-  if (!rows[0]) return null;
-  return {
-    code: rows[0].code,
-    version: Number(rows[0].version),
-    room: rows[0].state,
-    nextBotAt: Number(rows[0].next_bot_at) || 0,
-  };
-}
-
 async function mutateRoom(code, mutator, excludeWs = null) {
   const outcome = await withTransaction(async (txSql) => {
     const rows = await txSql(
@@ -434,6 +419,22 @@ async function handleAction(meta, msg, { sourceWs = null, ip = "unknown" } = {})
     return [{ type: "error", message: "Join a table first." }];
   }
 
+  if (msg.type === "leaveGame") {
+    const left = await mutateRoom(
+      roomCode,
+      (room) => {
+        if (room.phase === "ended") return { changed: false };
+        const result = engine.leaveGame(room, meta.playerId);
+        if (result.error) return { error: result.error };
+        return { changed: !result.alreadyLeft };
+      },
+      sourceWs
+    );
+    meta.roomCode = null;
+    if (left.error) return [{ type: "error", message: left.error }];
+    return [{ type: "left", message: "You left the game." }];
+  }
+
   if (msg.type === "endGame") {
     const ended = await mutateRoom(
       roomCode,
@@ -451,36 +452,6 @@ async function handleAction(meta, msg, { sourceWs = null, ip = "unknown" } = {})
     if (ended.error) return [{ type: "error", message: ended.error }];
     meta.roomCode = null;
     return [{ type: "ended", message: "Game ended.", byHost: true }];
-  }
-
-  if (msg.type === "hint") {
-    const current = await readRoom(roomCode);
-    if (!current) return [{ type: "error", message: "Join a table first." }];
-    const room = current.room;
-    if (room.phase === "ended") {
-      meta.roomCode = null;
-      return [{ type: "ended", message: "The host ended the game." }];
-    }
-    const seat = engine.findPlayerSeat(room, meta.playerId);
-    if (seat < 0 || room.phase !== "playing" || room.turn !== seat) {
-      return [{ type: "error", message: "Hint is only available on your turn." }];
-    }
-    const ctx = tableContext(room, seat);
-    const choice = suggestPlay(room.hands[seat], room.handLevel, room.trick?.current, {
-      ...ctx,
-      partnerWinning: false,
-      allowSmartPass: false,
-    });
-    if (!choice) {
-      return [{ type: "hint", cardIds: [], label: "Pass" }];
-    }
-    return [
-      {
-        type: "hint",
-        cardIds: choice.cards.map((c) => c.id),
-        label: choice.interpretation.label,
-      },
-    ];
   }
 
   const actions = {
