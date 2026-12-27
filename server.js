@@ -13,6 +13,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || "0.0.0.0";
 const BOT_FIRST_DELAY_MS = 400;
 const BOT_STEP_DELAY_MS = 500;
+const AUTO_SKIP_DELAY_MS = Math.max(50, Number(process.env.AUTO_SKIP_DELAY_MS) || 1350);
 const STALE_TTL_HOURS = 24;
 const MAX_ACTIVE_ROOMS = 500;
 const MAX_ROOMS_PER_HOST = 3;
@@ -119,6 +120,9 @@ function computeNextBotAt(room, delayMs = BOT_FIRST_DELAY_MS) {
     (room.tribute.pendingReturns || []).some((seat) => room.seats[seat]?.bot)
   ) {
     return Date.now() + delayMs;
+  }
+  if (engine.isUnplayableHumanTurn(room)) {
+    return Date.now() + AUTO_SKIP_DELAY_MS;
   }
   return 0;
 }
@@ -318,6 +322,9 @@ async function maybeAdvanceBot(code) {
 
     if (room.phase !== "ended" && nextBotAt > 0 && Date.now() >= nextBotAt) {
       acted = Boolean(stepBot(room, engine));
+      if (!acted && engine.isUnplayableHumanTurn(room)) {
+        acted = Boolean(engine.autoPassTurn(room));
+      }
       if (acted) {
         version += 1;
         nextBotAt = computeNextBotAt(room, BOT_STEP_DELAY_MS);

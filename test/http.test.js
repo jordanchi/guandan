@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
 const path = require("node:path");
 const { WebSocket } = require("ws");
+const { generateCandidates, chooseInterpretation, hasAnyLegalPlay } = require("../game/combos");
 
 const PORT = 34567;
 let child;
@@ -31,7 +32,7 @@ describe("http and ws session transport", () => {
   before(async () => {
     child = spawn(process.execPath, ["server.js"], {
       cwd: path.join(__dirname, ".."),
-      env: { ...process.env, PORT: String(PORT), PGLITE_MEMORY: "1" },
+      env: { ...process.env, PORT: String(PORT), PGLITE_MEMORY: "1", AUTO_SKIP_DELAY_MS: "250" },
       stdio: "ignore",
     });
     const start = Date.now();
@@ -356,5 +357,218 @@ describe("http and ws session transport", () => {
     assert.equal(bobState.seats[0].bot, true);
     assert.equal(bobState.seats[0].name, "Bot 1");
     assert.equal(bobState.isHost, true);
+  });
+
+  async function setupUnplayableTurn({ requireThirdPlayable = false } = {}) {
+    const players = await Promise.all([
+      post("/api/connect", { name: "Ada" }),
+      post("/api/connect", { name: "Bob" }),
+      post("/api/connect", { name: "Cara" }),
+      post("/api/connect", { name: "Dan" }),
+    ]);
+    const tokens = players.map((p) => p.body.token);
+    const created = await post(
+      "/api/message",
+      { message: { type: "create", name: "Ada", team: 0 } },
+      tokens[0]
+    );
+    const code = created.body.messages[0].state.code;
+    await post("/api/message", { message: { type: "join", code, name: "Bob", seat: 1 } }, tokens[1]);
+    await post("/api/message", { message: { type: "join", code, name: "Cara", seat: 2 } }, tokens[2]);
+    await post("/api/message", { message: { type: "join", code, name: "Dan", seat: 3 } }, tokens[3]);
+    await post("/api/message", { message: { type: "start", fillEmpty: false } }, tokens[0]);
+
+    // Seat 1 dumps bombs & high cards while Seat 2 keeps its full 27-card hand,
+    // guaranteeing Seat 0 quickly gets a lead that Seat 1 cannot beat and Seat 2 can beat.
+    for (let step = 0; step < 120; step++) {
+      const polls = await Promise.all(tokens.map((tok) => poll(tok, 0)));
+      const views = polls.map((p) => p.body.messages.find((m) => m.type === "state").state);
+      const cur = views[0];
+      if (cur.phase !== "playing") break;
+      const turn = cur.turn;
+      const nextSeat = (turn + 1) % 4;
+      const thirdSeat = (turn + 2) % 4;
+      const level = cur.handLevel;
+
+      if (!cur.trick.current && views[nextSeat].hand.length > 0 && views[thirdSeat].hand.length > 0) {
+        const candidates = generateCandidates(views[turn].hand, level);
+        for (const cards of candidates) {
+          if (cards.length === views[turn].hand.length) continue;
+          const play = chooseInterpretation(cards, level, null);
+          if (!play) continue;
+          if (hasAnyLegalPlay(views[nextSeat].hand, level, play)) continue;
+          if (requireThirdPlayable && !hasAnyLegalPlay(views[thirdSeat].hand, level, play)) continue;
+          return {
+            code,
+            tokens,
+            leader: turn,
+            nextSeat,
+            thirdSeat,
+            cardIds: cards.map((c) => c.id),
+            beforeAutoSeq: views[nextSeat].autoSkipped?.seq || 0,
+          };
+        }
+      }
+
+      const myHand = views[turn].hand;
+      const cands = generateCandidates(myHand, level);
+      if (turn === 1) {
+        // Target seat dumps bombs first; once bomb-free, leads low single so Seat 0 takes the lead
+        const bomb = cands.find((cards) => {
+          const p = chooseInterpretation(cards, level, cur.trick.current);
+          return p && (p.type === "bomb" || p.type === "straightFlush" || p.type === "jokerBomb");
+        });
+        if (bomb && bomb.length < myHand.length) {
+          await post(
+            "/api/message",
+            { message: { type: "play", cardIds: bomb.map((c) => c.id) } },
+            tokens[turn]
+          );
+        } else if (!cur.trick.current) {
+          await post(
+            "/api/message",
+            { message: { type: "play", cardIds: [myHand[0].id] } },
+            tokens[turn]
+          );
+        } else {
+          await post("/api/message", { message: { type: "pass" } }, tokens[turn]);
+        }
+      } else if (turn === 0 && cur.trick.current) {
+        // Seat 0 takes the lead with its lowest non-bomb beating play when possible
+        const beat = cands.find((cards) => {
+          const p = chooseInterpretation(cards, level, cur.trick.current);
+          return p && p.type !== "bomb" && p.type !== "straightFlush" && p.type !== "jokerBomb";
+        });
+        if (beat && beat.length < myHand.length) {
+          await post(
+            "/api/message",
+            { message: { type: "play", cardIds: beat.map((c) => c.id) } },
+            tokens[turn]
+          );
+        } else {
+          await post("/api/message", { message: { type: "pass" } }, tokens[turn]);
+        }
+      } else if (!cur.trick.current) {
+        await post(
+          "/api/message",
+          { message: { type: "play", cardIds: [myHand[0].id] } },
+          tokens[turn]
+        );
+      } else {
+        await post("/api/message", { message: { type: "pass" } }, tokens[turn]);
+      }
+    }
+    throw new Error("Could not reach an unplayable-turn state within 120 steps");
+  }
+
+  it("auto-skips an unplayable human turn over HTTP /api/poll while keeping hand info private", async () => {
+    const { tokens, leader, nextSeat, thirdSeat, cardIds } = await setupUnplayableTurn({
+      requireThirdPlayable: true,
+    });
+
+    const leadRes = await post(
+      "/api/message",
+      { message: { type: "play", cardIds } },
+      tokens[leader]
+    );
+    assert.equal(leadRes.status, 200);
+    const leaderAfterPlay = leadRes.body.messages.find((m) => m.type === "state").state;
+    assert.equal(leaderAfterPlay.turn, nextSeat);
+    assert.equal(leaderAfterPlay.noPlayableMove, false);
+
+    // Immediately poll as the unplayable player -> sees noPlayableMove: true before auto-skip fires
+    const beforeSkip = await poll(tokens[nextSeat], 0);
+    const beforeState = beforeSkip.body.messages.find((m) => m.type === "state").state;
+    assert.equal(beforeState.turn, nextSeat);
+    assert.equal(beforeState.noPlayableMove, true);
+
+    // Wait past AUTO_SKIP_DELAY_MS (250ms) and poll -> server auto-skips cleanly
+    await new Promise((r) => setTimeout(r, 380));
+    const afterSkip = await poll(tokens[nextSeat], beforeSkip.body.version);
+    const afterState = afterSkip.body.messages.find((m) => m.type === "state").state;
+    assert.equal(afterState.turn, thirdSeat);
+    assert.equal(afterState.noPlayableMove, false);
+    assert.ok(afterState.autoSkipped);
+    assert.equal(afterState.autoSkipped.seq, 1);
+    assert.equal(afterState.log[afterState.log.length - 1].key, "autoPassed");
+
+    // Leader sees normal passed log and no autoSkipped metadata
+    const leaderPoll = await poll(tokens[leader], 0);
+    const leaderState = leaderPoll.body.messages.find((m) => m.type === "state").state;
+    assert.equal(leaderState.turn, thirdSeat);
+    assert.equal(leaderState.autoSkipped, null);
+    assert.equal(leaderState.log[leaderState.log.length - 1].key, "passed");
+  });
+
+  it("auto-skips an unplayable human turn automatically over WebSocket without client input", async () => {
+    const { tokens, leader, nextSeat, thirdSeat, cardIds } = await setupUnplayableTurn({
+      requireThirdPlayable: true,
+    });
+
+    const received = [];
+    await new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
+      const timer = setTimeout(() => {
+        ws.close();
+        reject(new Error("Timed out waiting for WebSocket auto-skip"));
+      }, 4000);
+
+      ws.on("open", () => {
+        ws.send(JSON.stringify({ type: "auth", token: tokens[nextSeat] }));
+      });
+      ws.on("message", async (raw) => {
+        const msg = JSON.parse(String(raw));
+        if (msg.type === "hello") {
+          // Trigger unbeatable lead from leader once nextSeat WS is authenticated
+          await post("/api/message", { message: { type: "play", cardIds } }, tokens[leader]);
+          return;
+        }
+        if (msg.type === "state") {
+          received.push(msg.state);
+          if (msg.state.turn === thirdSeat && msg.state.autoSkipped?.seq === 1) {
+            clearTimeout(timer);
+            ws.close();
+            resolve();
+          }
+        }
+      });
+      ws.on("error", (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+    });
+
+    assert.equal(
+      received.some((s) => s.turn === nextSeat && s.noPlayableMove === true),
+      true
+    );
+    const last = received[received.length - 1];
+    assert.equal(last.turn, thirdSeat);
+    assert.equal(last.autoSkipped.seq, 1);
+    assert.equal(last.log[last.log.length - 1].key, "autoPassed");
+  });
+
+  it("handles manual Pass during the auto-skip delay cleanly without double-pass", async () => {
+    const { tokens, leader, nextSeat, thirdSeat, cardIds } = await setupUnplayableTurn({
+      requireThirdPlayable: true,
+    });
+
+    await post("/api/message", { message: { type: "play", cardIds } }, tokens[leader]);
+
+    // Player manually passes right away during the 250ms auto-skip delay
+    const manualPass = await post("/api/message", { message: { type: "pass" } }, tokens[nextSeat]);
+    assert.equal(manualPass.status, 200);
+    const stateAfterManual = manualPass.body.messages.find((m) => m.type === "state").state;
+    assert.equal(stateAfterManual.turn, thirdSeat);
+    assert.equal(stateAfterManual.autoSkipped, null);
+
+    // Wait well past AUTO_SKIP_DELAY_MS -> no double-pass and turn remains on thirdSeat
+    await new Promise((r) => setTimeout(r, 420));
+    const later = await poll(tokens[nextSeat], 0);
+    const laterState = later.body.messages.find((m) => m.type === "state").state;
+    assert.equal(laterState.turn, thirdSeat);
+    assert.equal(laterState.autoSkipped, null);
+    assert.equal(laterState.trick.plays[nextSeat]?.type, "pass");
+    assert.equal(laterState.trick.plays[thirdSeat], null);
   });
 });

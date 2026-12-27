@@ -4,9 +4,21 @@ const lobbyError = document.getElementById("lobby-error");
 const lobbyNotice = document.getElementById("lobby-notice");
 const tableError = document.getElementById("table-error");
 
+const UI_MODE_STORAGE_KEY = "guandan-ui-mode";
+
+function readSavedUiMode() {
+  try {
+    return localStorage.getItem(UI_MODE_STORAGE_KEY) === "mobile" ? "mobile" : "standard";
+  } catch {
+    return "standard";
+  }
+}
+
 const state = {
   token: localStorage.getItem("guandan-token") || null,
   name: localStorage.getItem("guandan-name") || "",
+  uiMode: readSavedUiMode(),
+  drawerOpen: false,
   ws: null,
   transport: null,
   ready: false,
@@ -24,6 +36,9 @@ const state = {
   httpQueue: Promise.resolve(),
   lastNoticeKey: "",
   lastErrorRaw: "",
+  lastAutoSkipSeq: 0,
+  autoSkipToastTimer: null,
+  autoSkipToastActive: false,
 };
 let drag = null;
 
@@ -33,7 +48,8 @@ function populateLangSelectors() {
   const selects = [
     document.getElementById("lang-select"),
     document.getElementById("table-lang-select"),
-  ];
+    document.getElementById("drawer-lang-select"),
+  ].filter(Boolean);
   for (const sel of selects) {
     sel.innerHTML = "";
     for (const lang of LANGUAGES) {
@@ -56,9 +72,64 @@ function populateLangSelectors() {
   }
 }
 
+function setMobileDrawerOpen(open) {
+  state.drawerOpen = Boolean(open);
+  const drawer = document.getElementById("mobile-drawer");
+  const backdrop = document.getElementById("mobile-drawer-backdrop");
+  const btn = document.getElementById("mobile-menu-btn");
+  if (drawer) drawer.hidden = !state.drawerOpen;
+  if (backdrop) backdrop.hidden = !state.drawerOpen;
+  if (btn) btn.setAttribute("aria-expanded", String(state.drawerOpen));
+  if (state.drawerOpen) {
+    const mlog = document.getElementById("mobile-log");
+    if (mlog) mlog.scrollTop = mlog.scrollHeight;
+  }
+}
+
+function applyUiMode(mode, { persist = true } = {}) {
+  const next = mode === "mobile" ? "mobile" : "standard";
+  state.uiMode = next;
+  if (persist) {
+    try {
+      localStorage.setItem(UI_MODE_STORAGE_KEY, next);
+    } catch {}
+  }
+  document.body.classList.toggle("mobile-mode", next === "mobile");
+  document.querySelectorAll("[data-ui-mode]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", String(btn.dataset.uiMode === next));
+  });
+  if (next !== "mobile") setMobileDrawerOpen(false);
+  if (state.view) {
+    renderHand();
+    updateActions();
+  }
+}
+
+function wireModeAndDrawer() {
+  document.querySelectorAll("[data-ui-mode]").forEach((btn) => {
+    btn.onclick = () => applyUiMode(btn.dataset.uiMode);
+  });
+  const menuBtn = document.getElementById("mobile-menu-btn");
+  if (menuBtn) menuBtn.onclick = () => setMobileDrawerOpen(!state.drawerOpen);
+  const closeBtn = document.getElementById("mobile-drawer-close");
+  if (closeBtn) closeBtn.onclick = () => setMobileDrawerOpen(false);
+  const backdrop = document.getElementById("mobile-drawer-backdrop");
+  if (backdrop) backdrop.onclick = () => setMobileDrawerOpen(false);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.drawerOpen) setMobileDrawerOpen(false);
+  });
+  window.addEventListener("resize", () => {
+    if (state.uiMode === "mobile" && state.view && !drag?.moved) {
+      updateMobileHandOverlap();
+    }
+  });
+}
+
 function applyStaticTranslations() {
   document.getElementById("lang-select").setAttribute("aria-label", t("languageLabel"));
   document.getElementById("table-lang-select").setAttribute("aria-label", t("languageLabel"));
+  const drawerLang = document.getElementById("drawer-lang-select");
+  if (drawerLang) drawerLang.setAttribute("aria-label", t("languageLabel"));
   document.getElementById("lobby-eyebrow").textContent = t("eyebrow");
   document.getElementById("lobby-title").textContent = t("brand");
   document.getElementById("lobby-lede").textContent = t("lede");
@@ -79,6 +150,29 @@ function applyStaticTranslations() {
   document.getElementById("pass").textContent = t("passBtn");
   document.getElementById("start").textContent = t("startMatchBtn");
   document.getElementById("next").textContent = t("nextHandBtn");
+  document.querySelectorAll('[data-ui-mode="standard"]').forEach((el) => {
+    el.textContent = t("modeStandard");
+  });
+  document.querySelectorAll('[data-ui-mode="mobile"]').forEach((el) => {
+    el.textContent = t("modeMobile");
+  });
+  const setText = (id, value) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = value;
+  };
+  setText("lbl-lobby-mode", t("layoutLabel"));
+  setText("lbl-drawer-mode", t("layoutLabel"));
+  setText("lbl-drawer-lang", t("languageLabel"));
+  setText("mobile-drawer-title", t("menuBtn"));
+  setText("mobile-log-title", t("gameLogTitle"));
+  setText("drawer-rules-summary", t("rulesSummary"));
+  setText("drawer-rules-body", t("rulesBody"));
+  setText("mobile-leave-game", t("leaveGame"));
+  setText("mobile-end-game", t("endGame"));
+  const menuBtn = document.getElementById("mobile-menu-btn");
+  if (menuBtn) menuBtn.setAttribute("aria-label", t("menuBtn"));
+  const closeBtn = document.getElementById("mobile-drawer-close");
+  if (closeBtn) closeBtn.setAttribute("aria-label", t("closeMenu"));
   if (!state.view) {
     document.getElementById("play").textContent = t("playBtn");
   }
@@ -108,11 +202,63 @@ function authHeaders(extra = {}) {
   return headers;
 }
 
+function clearAutoSkipToast() {
+  if (state.autoSkipToastTimer) {
+    clearTimeout(state.autoSkipToastTimer);
+    state.autoSkipToastTimer = null;
+  }
+  state.autoSkipToastActive = false;
+  const el = document.getElementById("autoskip-notice");
+  if (el) {
+    el.hidden = true;
+    el.textContent = "";
+    el.classList.remove("completed");
+  }
+}
+
+function renderAutoSkipNotice(view) {
+  const el = document.getElementById("autoskip-notice");
+  if (!el) return;
+  if (view?.noPlayableMove) {
+    if (state.autoSkipToastTimer) {
+      clearTimeout(state.autoSkipToastTimer);
+      state.autoSkipToastTimer = null;
+    }
+    state.autoSkipToastActive = false;
+    el.hidden = false;
+    el.classList.remove("completed");
+    el.textContent = t("autoSkippingNotice");
+    return;
+  }
+  if (state.autoSkipToastActive) {
+    el.hidden = false;
+    el.classList.add("completed");
+    el.textContent = t("autoSkippedNotice");
+    return;
+  }
+  el.hidden = true;
+  el.textContent = "";
+  el.classList.remove("completed");
+}
+
+function triggerAutoSkipToast() {
+  if (state.autoSkipToastTimer) clearTimeout(state.autoSkipToastTimer);
+  state.autoSkipToastActive = true;
+  state.autoSkipToastTimer = setTimeout(() => {
+    state.autoSkipToastTimer = null;
+    state.autoSkipToastActive = false;
+    renderAutoSkipNotice(state.view);
+  }, 3800);
+}
+
 function returnToHome(notice, noticeKey = "") {
   if (state.pollTimer) {
     clearTimeout(state.pollTimer);
     state.pollTimer = null;
   }
+  clearAutoSkipToast();
+  setMobileDrawerOpen(false);
+  state.lastAutoSkipSeq = 0;
   localStorage.removeItem("guandan-room");
   state.view = null;
   state.roomCode = null;
@@ -167,6 +313,13 @@ function onServerMessage(msg) {
       prev.handNumber !== next.handNumber ||
       prev.phase !== next.phase ||
       prev.hand.length !== next.hand.length;
+    if (!prev || prev.code !== next.code || prev.handNumber !== next.handNumber) {
+      clearAutoSkipToast();
+      state.lastAutoSkipSeq = next.autoSkipped?.seq || 0;
+    } else if (next.autoSkipped && next.autoSkipped.seq > state.lastAutoSkipSeq) {
+      state.lastAutoSkipSeq = next.autoSkipped.seq;
+      triggerAutoSkipToast();
+    }
     if (handChanged) {
       state.selected.clear();
     } else {
@@ -176,7 +329,7 @@ function onServerMessage(msg) {
       }
     }
     render();
-    schedulePoll(450);
+    schedulePoll(next.noPlayableMove ? 350 : 450);
   } else if (msg.type === "left") {
     returnToHome(t("leftGameNotice"), "leftGameNotice");
   } else if (msg.type === "ended") {
@@ -502,6 +655,14 @@ document.getElementById("start").onclick = () => send({ type: "start", fillEmpty
 document.getElementById("next").onclick = () => send({ type: "nextHand" });
 document.getElementById("leave-game").onclick = () => send({ type: "leaveGame" });
 document.getElementById("end-game").onclick = () => send({ type: "endGame" });
+document.getElementById("mobile-leave-game").onclick = () => {
+  setMobileDrawerOpen(false);
+  send({ type: "leaveGame" });
+};
+document.getElementById("mobile-end-game").onclick = () => {
+  setMobileDrawerOpen(false);
+  send({ type: "endGame" });
+};
 
 function seatEl(view, absoluteSeat) {
   const you = view.you ?? 0;
@@ -966,7 +1127,12 @@ function computeDropSlot(x, y, fromId, rects) {
   const items = bestRow.items.slice().sort((a, b) => a.left - b.left);
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    if (x < item.midX) {
+    const nextItem = items[i + 1];
+    const splitX =
+      nextItem && nextItem.left < item.right
+        ? (item.left + nextItem.left) / 2
+        : item.midX;
+    if (x < splitX) {
       const insertIndex = item.index;
       if (insertIndex === fromIndex || insertIndex === fromIndex + 1) return null;
       return {
@@ -1000,6 +1166,103 @@ function applyDropIndicator(slot) {
   }
 }
 
+function updateMobileHandOverlap() {
+  const hand = document.getElementById("hand");
+  if (!hand || state.uiMode !== "mobile") return;
+  const rows = hand.querySelectorAll(".hand-row");
+  if (!rows.length) return;
+  const available = Math.max(240, (hand.clientWidth || window.innerWidth) - 16);
+  const cardWidth = 48;
+  rows.forEach((row) => {
+    const count = row.children.length;
+    if (count <= 1) {
+      row.style.setProperty("--mobile-overlap", "0px");
+      return;
+    }
+    const maxStep = (available - cardWidth) / (count - 1);
+    const desiredStep = Math.min(cardWidth + 4, Math.max(18, maxStep));
+    const overlap = Math.min(4, desiredStep - cardWidth);
+    row.style.setProperty("--mobile-overlap", `${overlap.toFixed(2)}px`);
+  });
+}
+
+function buildHandCardNode(card, { eligibleSet, singlePickMode }) {
+  const disabled = Boolean(eligibleSet && !eligibleSet.has(card.id));
+  const eligible = Boolean(eligibleSet && eligibleSet.has(card.id));
+  const node = cardNode(card, {
+    selected: !disabled && state.selected.has(card.id),
+    disabled,
+    eligible,
+  });
+  node.draggable = false;
+  if (disabled) return node;
+  node.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    drag = {
+      id: card.id,
+      card,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: false,
+      rects: null,
+      slot: null,
+    };
+    node.classList.add("held");
+    node.setPointerCapture(event.pointerId);
+  });
+  node.addEventListener("pointermove", (event) => {
+    if (!drag || drag.id !== card.id) return;
+    if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) > 8) {
+      drag.moved = true;
+      drag.rects = snapshotHandRects();
+      node.classList.add("dragging");
+    }
+    if (!drag.moved) return;
+    document.getElementById("hand").classList.add("reordering");
+    showGhost(card, event.clientX, event.clientY);
+    drag.slot = computeDropSlot(event.clientX, event.clientY, card.id, drag.rects);
+    applyDropIndicator(drag.slot);
+  });
+  node.addEventListener("pointercancel", () => {
+    if (!drag || drag.id !== card.id) return;
+    drag = null;
+    hideGhost();
+    clearDropTargets();
+    document.getElementById("hand").classList.remove("reordering");
+    node.classList.remove("held", "dragging");
+  });
+  node.addEventListener("pointerup", (event) => {
+    if (!drag || drag.id !== card.id) return;
+    const moved = drag.moved;
+    const fromId = drag.id;
+    const slot = moved ? computeDropSlot(event.clientX, event.clientY, fromId, drag.rects) : null;
+    drag = null;
+    hideGhost();
+    clearDropTargets();
+    document.getElementById("hand").classList.remove("reordering");
+    node.classList.remove("held", "dragging");
+    if (moved) {
+      if (slot) moveCardToIndex(fromId, slot.insertIndex);
+      renderHand();
+      updateActions();
+      return;
+    }
+    if (singlePickMode) {
+      if (state.selected.has(card.id)) state.selected.clear();
+      else {
+        state.selected.clear();
+        state.selected.add(card.id);
+      }
+    } else {
+      if (state.selected.has(card.id)) state.selected.delete(card.id);
+      else state.selected.add(card.id);
+    }
+    renderHand();
+    updateActions();
+  });
+  return node;
+}
+
 function renderHand() {
   const hand = document.getElementById("hand");
   hand.innerHTML = "";
@@ -1009,85 +1272,26 @@ function renderHand() {
     ? new Set(view.tributeEligibleIds)
     : null;
   const singlePickMode = Boolean(eligibleSet);
+  const cards = orderedHand(view);
+  if (!cards.length) return;
 
-  orderedHand(view).forEach((card) => {
-    const disabled = Boolean(eligibleSet && !eligibleSet.has(card.id));
-    const eligible = Boolean(eligibleSet && eligibleSet.has(card.id));
-    const node = cardNode(card, {
-      selected: !disabled && state.selected.has(card.id),
-      disabled,
-      eligible,
+  if (state.uiMode === "mobile") {
+    const splitAt = cards.length <= 7 ? cards.length : Math.ceil(cards.length / 2);
+    const chunks = splitAt < cards.length ? [cards.slice(0, splitAt), cards.slice(splitAt)] : [cards];
+    chunks.forEach((chunk) => {
+      const row = document.createElement("div");
+      row.className = "hand-row";
+      chunk.forEach((card) => {
+        row.appendChild(buildHandCardNode(card, { eligibleSet, singlePickMode }));
+      });
+      hand.appendChild(row);
     });
-    node.draggable = false;
-    if (disabled) {
-      hand.appendChild(node);
-      return;
-    }
-    node.addEventListener("pointerdown", (event) => {
-      if (event.button !== 0) return;
-      drag = {
-        id: card.id,
-        card,
-        startX: event.clientX,
-        startY: event.clientY,
-        moved: false,
-        rects: null,
-        slot: null,
-      };
-      node.classList.add("held");
-      node.setPointerCapture(event.pointerId);
-    });
-    node.addEventListener("pointermove", (event) => {
-      if (!drag || drag.id !== card.id) return;
-      if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) > 8) {
-        drag.moved = true;
-        drag.rects = snapshotHandRects();
-        node.classList.add("dragging");
-      }
-      if (!drag.moved) return;
-      document.getElementById("hand").classList.add("reordering");
-      showGhost(card, event.clientX, event.clientY);
-      drag.slot = computeDropSlot(event.clientX, event.clientY, card.id, drag.rects);
-      applyDropIndicator(drag.slot);
-    });
-    node.addEventListener("pointercancel", () => {
-      if (!drag || drag.id !== card.id) return;
-      drag = null;
-      hideGhost();
-      clearDropTargets();
-      document.getElementById("hand").classList.remove("reordering");
-      node.classList.remove("held", "dragging");
-    });
-    node.addEventListener("pointerup", (event) => {
-      if (!drag || drag.id !== card.id) return;
-      const moved = drag.moved;
-      const fromId = drag.id;
-      const slot = moved ? computeDropSlot(event.clientX, event.clientY, fromId, drag.rects) : null;
-      drag = null;
-      hideGhost();
-      clearDropTargets();
-      document.getElementById("hand").classList.remove("reordering");
-      node.classList.remove("held", "dragging");
-      if (moved) {
-        if (slot) moveCardToIndex(fromId, slot.insertIndex);
-        renderHand();
-        updateActions();
-        return;
-      }
-      if (singlePickMode) {
-        if (state.selected.has(card.id)) state.selected.clear();
-        else {
-          state.selected.clear();
-          state.selected.add(card.id);
-        }
-      } else {
-        if (state.selected.has(card.id)) state.selected.delete(card.id);
-        else state.selected.add(card.id);
-      }
-      renderHand();
-      updateActions();
-    });
-    hand.appendChild(node);
+    updateMobileHandOverlap();
+    return;
+  }
+
+  cards.forEach((card) => {
+    hand.appendChild(buildHandCardNode(card, { eligibleSet, singlePickMode }));
   });
 }
 
@@ -1200,7 +1404,8 @@ function render() {
     status = t("statusTributeReturn");
   } else if (view.phase === "tributeReturn") {
     status = t("statusTributeWait");
-  } else if (playing && myTurn) status = t("statusYourTurn");
+  } else if (playing && myTurn && view.noPlayableMove) status = "";
+  else if (playing && myTurn) status = t("statusYourTurn");
   else if (playing) status = t("statusOtherTurn", { name: view.seats[view.turn]?.name || t("namePlaceholder") });
   else if (view.phase === "handOver") {
     status = formatHandOverStatus(view);
@@ -1215,7 +1420,9 @@ function render() {
   }
   const statusEl = document.getElementById("status");
   statusEl.textContent = status;
+  statusEl.hidden = Boolean(playing && myTurn && view.noPlayableMove);
   statusEl.classList.toggle("your-turn", isMyAction);
+  renderAutoSkipNotice(view);
 
   const turnName = view.phase === "playing" ? view.seats[view.turn]?.name : localizedPhase(view.phase);
   const bannerEl = document.getElementById("turn-banner");
@@ -1224,12 +1431,28 @@ function render() {
 
   const log = document.getElementById("log");
   log.innerHTML = "";
-  (view.log || []).forEach((entry) => {
+  const mobileLog = document.getElementById("mobile-log");
+  if (mobileLog) mobileLog.innerHTML = "";
+  const entries = view.log || [];
+  entries.forEach((entry) => {
+    const text = tLog(entry, view.handLevel);
     const li = document.createElement("li");
-    li.textContent = tLog(entry, view.handLevel);
+    li.textContent = text;
     log.appendChild(li);
+    if (mobileLog) {
+      const mli = document.createElement("li");
+      mli.textContent = text;
+      mobileLog.appendChild(mli);
+    }
   });
+  if (mobileLog && entries.length === 0) {
+    const empty = document.createElement("li");
+    empty.className = "empty";
+    empty.textContent = t("logEmpty");
+    mobileLog.appendChild(empty);
+  }
   log.scrollTop = log.scrollHeight;
+  if (mobileLog) mobileLog.scrollTop = mobileLog.scrollHeight;
 }
 
 function updateActions() {
@@ -1240,20 +1463,33 @@ function updateActions() {
   const playing = view.phase === "playing";
   const paying = view.phase === "tributePay" && view.tribute?.pendingPayments?.includes(view.you);
   const returning = view.phase === "tributeReturn" && view.tribute?.pendingReturns?.includes(view.you);
-  document.getElementById("play").disabled = !(
-    (playing && myTurn && state.selected.size) ||
+  const hideCardActions =
+    state.uiMode === "mobile" &&
+    (view.phase === "lobby" || view.phase === "handOver" || view.phase === "matchOver");
+  const playBtn = document.getElementById("play");
+  const deselectBtn = document.getElementById("deselect");
+  const passBtn = document.getElementById("pass");
+  playBtn.hidden = hideCardActions;
+  deselectBtn.hidden = hideCardActions;
+  passBtn.hidden = hideCardActions;
+  playBtn.disabled = !(
+    (playing && myTurn && !view.noPlayableMove && state.selected.size) ||
     (paying && state.selected.size === 1) ||
     (returning && state.selected.size === 1)
   );
-  if (paying) document.getElementById("play").textContent = t("giveTributeBtn");
-  else if (returning) document.getElementById("play").textContent = t("returnCardBtn");
-  else document.getElementById("play").textContent = t("playBtn");
-  document.getElementById("deselect").disabled = state.selected.size === 0;
-  document.getElementById("pass").disabled = !(playing && myTurn && view.trick?.current);
+  if (paying) playBtn.textContent = t("giveTributeBtn");
+  else if (returning) playBtn.textContent = t("returnCardBtn");
+  else playBtn.textContent = t("playBtn");
+  deselectBtn.disabled = state.selected.size === 0;
+  passBtn.disabled = !(playing && myTurn && view.trick?.current);
   document.getElementById("start").hidden = !(view.phase === "lobby" && isHost);
   document.getElementById("next").hidden = !(view.phase === "handOver" && isHost);
   document.getElementById("leave-game").hidden = view.you == null;
   document.getElementById("end-game").hidden = !isHost;
+  const mLeave = document.getElementById("mobile-leave-game");
+  const mEnd = document.getElementById("mobile-end-game");
+  if (mLeave) mLeave.hidden = view.you == null;
+  if (mEnd) mEnd.hidden = !isHost;
 }
 
 function escapeHtml(text) {
@@ -1266,4 +1502,6 @@ function escapeHtml(text) {
 
 populateLangSelectors();
 applyStaticTranslations();
+wireModeAndDrawer();
+applyUiMode(state.uiMode, { persist: false });
 connect();

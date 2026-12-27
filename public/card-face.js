@@ -40,5 +40,5 @@ function cardFaceHtml(card) {
   if (isJokerCard(card)) return jokerFaceHtml(card);
   const rank = CARD_RANK[card.rank] || card.rank;
   const suit = SUIT_SYMBOL[card.suit] || "";
-  return `<span>${rank}</span><span class="suit">${suit}</span>`;
+  return `<span class="card-corner"><span class="rank">${rank}</span><span class="suit-mini">${suit}</span></span><span class="suit">${suit}</span>`;
 }

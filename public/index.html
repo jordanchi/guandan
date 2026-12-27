@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Guandan</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%230f5c45'/><text x='16' y='22' text-anchor='middle' font-size='16' fill='%23e2b657'>G</text></svg>" />
     <link rel="stylesheet" href="/style.css" />
@@ -13,6 +13,13 @@
         <div class="lobby-head">
           <p id="lobby-eyebrow" class="eyebrow">Four players · two teams</p>
           <select id="lang-select" class="lang-select" aria-label="Language"></select>
+        </div>
+        <div class="lobby-mode-row">
+          <span id="lbl-lobby-mode" class="mode-label">View</span>
+          <div id="mode-toggle-lobby" class="mode-toggle" role="group" aria-label="Layout mode">
+            <button type="button" class="mode-btn" data-ui-mode="standard" aria-pressed="true">Standard</button>
+            <button type="button" class="mode-btn" data-ui-mode="mobile" aria-pressed="false">Mobile</button>
+          </div>
         </div>
         <h1 id="lobby-title">Guandan</h1>
         <p id="lobby-lede" class="lede">
@@ -42,20 +49,25 @@
 
       <section id="table" hidden>
         <header class="topbar">
-          <div>
+          <div class="topbar-brand">
             <strong id="table-brand">Guandan</strong>
             <span id="room-code" class="pill"></span>
           </div>
           <div class="levels">
-            <span class="team-score t1"><span class="team-dot" aria-hidden="true"></span><span id="lbl-team-1">Red</span> <b id="lvl-t1">2</b></span>
-            <span class="team-score t2"><span class="team-dot" aria-hidden="true"></span><span id="lbl-team-2">Blue</span> <b id="lvl-t2">2</b></span>
-            <span><span id="lbl-hand-level">Level</span> <b id="hand-level">2</b></span>
+            <span class="team-score t1"><span class="team-dot" aria-hidden="true"></span><span id="lbl-team-1" class="team-name-label">Red</span> <b id="lvl-t1">2</b></span>
+            <span class="team-score t2"><span class="team-dot" aria-hidden="true"></span><span id="lbl-team-2" class="team-name-label">Blue</span> <b id="lvl-t2">2</b></span>
+            <span class="hand-level-pill"><span id="lbl-hand-level">Level</span> <b id="hand-level">2</b></span>
           </div>
           <div class="topbar-right">
+            <div id="mode-toggle-table" class="mode-toggle mode-toggle-compact" role="group" aria-label="Layout mode">
+              <button type="button" class="mode-btn" data-ui-mode="standard" aria-pressed="true">Standard</button>
+              <button type="button" class="mode-btn" data-ui-mode="mobile" aria-pressed="false">Mobile</button>
+            </div>
             <select id="table-lang-select" class="lang-select" aria-label="Language"></select>
             <div id="turn-banner" class="turn"></div>
             <button id="leave-game" class="secondary">Leave game</button>
             <button id="end-game" class="danger" hidden>End game</button>
+            <button id="mobile-menu-btn" class="mobile-menu-btn" type="button" aria-label="Menu" aria-expanded="false" aria-controls="mobile-drawer">⋯</button>
           </div>
         </header>
 
@@ -72,6 +84,7 @@
         </div>
 
         <div id="status" class="status"></div>
+        <div id="autoskip-notice" class="autoskip-notice" hidden role="status" aria-live="polite"></div>
         <p id="table-error" class="error table-error" hidden></p>
         <div id="hand" class="hand"></div>
         <div id="drag-ghost" class="card drag-ghost" hidden></div>
@@ -83,6 +96,39 @@
           <button id="next" class="primary" hidden>Next hand</button>
         </div>
         <ol id="log" class="log"></ol>
+
+        <div id="mobile-drawer-backdrop" class="mobile-drawer-backdrop" hidden></div>
+        <aside id="mobile-drawer" class="mobile-drawer" role="dialog" aria-modal="true" aria-labelledby="mobile-drawer-title" hidden>
+          <div class="mobile-drawer-head">
+            <h2 id="mobile-drawer-title">Menu</h2>
+            <button id="mobile-drawer-close" type="button" class="mobile-drawer-close" aria-label="Close">✕</button>
+          </div>
+          <div class="mobile-drawer-body">
+            <div class="mobile-drawer-row">
+              <span id="lbl-drawer-mode" class="drawer-row-label">View</span>
+              <div id="mode-toggle-drawer" class="mode-toggle" role="group" aria-label="Layout mode">
+                <button type="button" class="mode-btn" data-ui-mode="standard" aria-pressed="true">Standard</button>
+                <button type="button" class="mode-btn" data-ui-mode="mobile" aria-pressed="false">Mobile</button>
+              </div>
+            </div>
+            <div class="mobile-drawer-row">
+              <label for="drawer-lang-select" id="lbl-drawer-lang" class="drawer-row-label">Language</label>
+              <select id="drawer-lang-select" class="lang-select" aria-label="Language"></select>
+            </div>
+            <div class="mobile-drawer-section">
+              <h3 id="mobile-log-title" class="drawer-section-title">Game log</h3>
+              <ol id="mobile-log" class="mobile-log"></ol>
+            </div>
+            <details class="mobile-drawer-rules">
+              <summary id="drawer-rules-summary">How a hand works</summary>
+              <p id="drawer-rules-body"></p>
+            </details>
+            <div class="mobile-drawer-actions">
+              <button id="mobile-leave-game" type="button" class="secondary">Leave game</button>
+              <button id="mobile-end-game" type="button" class="danger" hidden>End game</button>
+            </div>
+          </div>
+        </aside>
       </section>
     </div>
     <script src="/i18n.js"></script>

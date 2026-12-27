@@ -397,7 +397,7 @@ function generateCandidates(hand, level) {
   if (jokersBJ.length + jokersRJ.length === 4) add([...jokersBJ, ...jokersRJ]);
 
   for (let rank = 2; rank <= 14; rank++) {
-    for (let n = 2; n <= 8; n++) {
+    for (let n = 2; n <= 10; n++) {
       const taken = takeForRank(hand, level, rank, n, new Set());
       if (taken) add(taken);
     }
@@ -493,6 +493,16 @@ function legalPlays(hand, level, current) {
   return plays;
 }
 
+function hasAnyLegalPlay(hand, level, current) {
+  if (!Array.isArray(hand) || hand.length === 0) return false;
+  if (!current) return true;
+  if (current.type === "jokerBomb") return false;
+  for (const cards of generateCandidates(hand, level)) {
+    if (chooseInterpretation(cards, level, current)) return true;
+  }
+  return false;
+}
+
 function suggestPlay(hand, level, current, options = {}) {
   return choosePlay(hand, level, current, legalPlays, analyze, options);
 }
@@ -551,6 +561,7 @@ module.exports = {
   beats,
   chooseInterpretation,
   legalPlays,
+  hasAnyLegalPlay,
   suggestPlay,
   bombPower,
   isBombType,

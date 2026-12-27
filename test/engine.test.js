@@ -523,6 +523,17 @@ describe("match engine", () => {
       "statusHandOverAceLead",
       "statusMatchWonOn",
       "statusMatchLostOn",
+      "autoSkippingNotice",
+      "autoSkippedNotice",
+      "logAutoPassed",
+      "layoutLabel",
+      "modeStandard",
+      "modeMobile",
+      "menuBtn",
+      "closeMenu",
+      "languageLabel",
+      "gameLogTitle",
+      "logEmpty",
     ];
     for (const lang of ["en", "zh-CN", "fr", "de", "es"]) {
       i18n.setLang(lang);
@@ -531,6 +542,8 @@ describe("match engine", () => {
       for (const key of requiredKeys) {
         assert.ok(i18n.DICT[lang][key], `Missing ${key} in ${lang}`);
       }
+      const autoLog = i18n.tLog({ key: "autoPassed", params: { name: "Ada" } }, 2);
+      assert.match(autoLog, /Ada/);
       const stayed = i18n.tLog(
         { key: "stayedOnAce", params: { team: 0, from: "A1", level: "A2" } },
         14
@@ -544,5 +557,108 @@ describe("match engine", () => {
       assert.match(leftLog, /Bot 1/);
     }
     i18n.setLang("en");
+  });
+
+  it("detects unplayable human turns privately, auto-passes cleanly, and preserves Jie Feng handoff", () => {
+    const room = engine.createRoom("SKIP");
+    engine.sit(room, { id: "p0", name: "Ada" }, 0);
+    engine.sit(room, { id: "p1", name: "Bob" }, 1);
+    engine.sit(room, { id: "p2", name: "Cara" }, 2);
+    engine.sit(room, { id: "p3", name: "Dan" }, 3);
+    engine.startMatch(room, "p0", { fillEmpty: false });
+
+    room.handLevel = 2;
+    room.turn = 0;
+    room.trick = { current: null, leader: 0, passesInRow: 0, plays: [] };
+    room.hands = [
+      [{ id: "ada-rj", suit: "J", rank: "RJ", deck: 0 }],
+      [
+        { id: "bob-3s", suit: "S", rank: 3, deck: 0 },
+        { id: "bob-4d", suit: "D", rank: 4, deck: 0 },
+      ],
+      [
+        { id: "cara-6s", suit: "S", rank: 6, deck: 0 },
+        { id: "cara-7d", suit: "D", rank: 7, deck: 0 },
+      ],
+      [
+        { id: "dan-8s", suit: "S", rank: 8, deck: 0 },
+        { id: "dan-9d", suit: "D", rank: 9, deck: 0 },
+      ],
+    ];
+
+    // Leading a fresh trick is NEVER flagged as unplayable
+    assert.equal(engine.isUnplayableHumanTurn(room), false);
+    assert.equal(engine.viewFor(room, "p0").noPlayableMove, false);
+
+    // Ada plays her last card (Red Joker) and finishes -> Bob (seat 1) cannot beat RJ
+    assert.equal(engine.playCards(room, 0, ["ada-rj"]).ok, true);
+    assert.equal(room.turn, 1);
+    assert.equal(engine.isUnplayableHumanTurn(room), true);
+
+    // Privacy: ONLY Bob sees noPlayableMove: true; opponents/partner see false
+    assert.equal(engine.viewFor(room, "p1").noPlayableMove, true);
+    assert.equal(engine.viewFor(room, "p0").noPlayableMove, false);
+    assert.equal(engine.viewFor(room, "p2").noPlayableMove, false);
+    assert.equal(engine.viewFor(room, "p3").noPlayableMove, false);
+
+    // Auto-pass Bob -> turn moves to Cara (seat 2), who also cannot beat RJ
+    assert.equal(engine.autoPassTurn(room), true);
+    assert.equal(room.turn, 2);
+
+    // Privacy: ONLY Bob sees autoSkipped & autoPassed log; others see null & normal passed log
+    const bobView = engine.viewFor(room, "p1");
+    const adaView = engine.viewFor(room, "p0");
+    assert.ok(bobView.autoSkipped);
+    assert.equal(bobView.autoSkipped.seq, 1);
+    assert.equal(adaView.autoSkipped, null);
+    assert.equal(bobView.log[bobView.log.length - 1].key, "autoPassed");
+    assert.equal(adaView.log[adaView.log.length - 1].key, "passed");
+    assert.equal("privateAutoSkipSeat" in adaView.log[adaView.log.length - 1], false);
+
+    // Manual pass by Cara during delay -> autoPassTurn won't double-pass Cara
+    assert.equal(engine.passTurn(room, 2).ok, true);
+    assert.equal(room.turn, 3);
+
+    // Auto-pass Dan -> completes trick -> Jie Feng hands lead to Ada's partner Cara (seat 2)
+    assert.equal(engine.autoPassTurn(room), true);
+    assert.equal(room.trick.current, null);
+    assert.equal(room.turn, 2);
+    assert.equal(engine.isUnplayableHumanTurn(room), false);
+    // Calling autoPassTurn again on a fresh lead is a safe no-op
+    assert.equal(engine.autoPassTurn(room), false);
+  });
+
+  it("exposes optional Mobile gameplay mode alongside Standard mode with persistence, drawer, and corner indices", () => {
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const html = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
+    const css = fs.readFileSync(path.join(__dirname, "..", "public", "style.css"), "utf8");
+    const appJs = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
+    const cardFaceJs = fs.readFileSync(path.join(__dirname, "..", "public", "card-face.js"), "utf8");
+
+    // Viewport safe area support + mode toggles on both home screen and in-game UI + mobile drawer
+    assert.match(html, /viewport-fit=cover/);
+    assert.equal(html.includes('id="mode-toggle-lobby"'), true);
+    assert.equal(html.includes('id="mode-toggle-table"'), true);
+    assert.equal(html.includes('id="mode-toggle-drawer"'), true);
+    assert.equal(html.includes('id="mobile-menu-btn"'), true);
+    assert.equal(html.includes('id="mobile-drawer"'), true);
+    assert.equal(html.includes('id="mobile-log"'), true);
+    assert.equal(html.includes('id="mobile-leave-game"'), true);
+    assert.equal(html.includes('id="mobile-end-game"'), true);
+
+    // Persistence key, 2-row hand splitting, and safe-area / 100dvh mobile CSS strictly scoped to body.mobile-mode
+    assert.match(appJs, /UI_MODE_STORAGE_KEY\s*=\s*"guandan-ui-mode"/);
+    assert.match(appJs, /document\.body\.classList\.toggle\("mobile-mode"/);
+    assert.match(appJs, /hand-row/);
+    assert.match(css, /body\.mobile-mode\s+#table:not\(\[hidden\]\)/);
+    assert.match(css, /height:\s*100dvh/);
+    assert.match(css, /safe-area-inset-top/);
+    assert.match(css, /safe-area-inset-bottom/);
+    assert.match(css, /body\.mobile-mode\s+\.log\s*\{\s*display:\s*none;/);
+
+    // Card corner markup preserves Standard mode while enabling crisp overlapped indices in Mobile mode
+    assert.match(cardFaceJs, /class="card-corner"/);
+    assert.match(cardFaceJs, /class="suit-mini"/);
   });
 });

@@ -15,6 +15,7 @@ const {
 } = require("./cards");
 const {
   chooseInterpretation,
+  hasAnyLegalPlay,
   highestTributeCard,
   legalTributeCards,
   canReturnTribute,
@@ -46,6 +47,7 @@ function createRoom(code) {
     trick: null,
     finishOrder: [],
     lastResult: null,
+    lastAutoSkip: null,
     tribute: null,
     winnerTeam: null,
     log: [],
@@ -294,6 +296,7 @@ function startMatch(room, playerId, { fillEmpty = true } = {}) {
   room.handNumber = 0;
   room.winnerTeam = null;
   room.lastResult = null;
+  room.lastAutoSkip = null;
   pushLog(room, "Match started. Both teams begin at level 2.", "matchStarted");
   startHand(room, { firstHand: true });
   return { ok: true };
@@ -307,6 +310,7 @@ function startHand(room, { firstHand = false } = {}) {
   room.trick = null;
   room.passesInRow = 0;
   room.tribute = null;
+  room.lastAutoSkip = null;
   for (let i = 0; i < 4; i++) {
     room.hands[i] = sortHand(room.hands[i], room.handLevel);
   }
@@ -648,6 +652,42 @@ function passTurn(room, seat) {
   return { ok: true };
 }
 
+function isUnplayableHumanTurn(room) {
+  if (!room || room.phase !== "playing") return false;
+  if (!room.trick || !room.trick.current) return false;
+  const seat = room.turn;
+  const player = room.seats[seat];
+  if (!player || player.bot) return false;
+  const hand = room.hands[seat];
+  if (!hand || hand.length === 0) return false;
+  return !hasAnyLegalPlay(hand, room.handLevel, room.trick.current);
+}
+
+function autoPassTurn(room) {
+  if (!isUnplayableHumanTurn(room)) return false;
+  const seat = room.turn;
+  const name = seatName(room, seat);
+  room.trick.plays[seat] = { type: "pass" };
+  room.passesInRow += 1;
+  const entry = {
+    t: Date.now(),
+    text: `${name} passed.`,
+    key: "passed",
+    params: { name },
+    privateAutoSkipSeat: seat,
+  };
+  room.log.push(entry);
+  if (room.log.length > 40) room.log.shift();
+  room.lastAutoSkip = {
+    seat,
+    handNumber: room.handNumber,
+    at: Date.now(),
+    seq: (room.lastAutoSkip?.seq || 0) + 1,
+  };
+  advanceAfterAction(room, seat);
+  return true;
+}
+
 function placeName(n) {
   return ["", "1st", "2nd", "3rd", "4th"][n] || `${n}`;
 }
@@ -945,6 +985,14 @@ function viewFor(room, playerId) {
     leader: room.leader,
     winnerTeam: room.winnerTeam,
     lastResult: room.lastResult,
+    noPlayableMove: Boolean(you != null && room.turn === you && isUnplayableHumanTurn(room)),
+    autoSkipped:
+      you != null &&
+      room.lastAutoSkip &&
+      room.lastAutoSkip.seat === you &&
+      room.lastAutoSkip.handNumber === room.handNumber
+        ? { seq: room.lastAutoSkip.seq, at: room.lastAutoSkip.at }
+        : null,
     tributeEligibleIds,
     tribute: showTribute
       ? {
@@ -1000,7 +1048,25 @@ function viewFor(room, playerId) {
           plays: room.trick.plays,
         }
       : null,
-    log: room.log.slice(-12),
+    log: room.log.slice(-12).map((entry) => {
+      if (entry.privateAutoSkipSeat != null) {
+        if (you != null && entry.privateAutoSkipSeat === you) {
+          return {
+            t: entry.t,
+            text: `${entry.params?.name || "Player"} had no playable cards and auto-passed.`,
+            key: "autoPassed",
+            params: entry.params,
+          };
+        }
+        return {
+          t: entry.t,
+          text: entry.text,
+          key: entry.key,
+          params: entry.params,
+        };
+      }
+      return entry;
+    }),
     yourTeam: you == null ? null : teamOf(you),
   };
 }
@@ -1015,6 +1081,8 @@ module.exports = {
   startMatch,
   playCards,
   passTurn,
+  isUnplayableHumanTurn,
+  autoPassTurn,
   applyTribute,
   applyReturn,
   nextHand,
