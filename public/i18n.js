@@ -1,8 +1,8 @@
 "use strict";
 
 const LANGUAGES = [
-  { code: "en", label: "English" },
   { code: "zh-CN", label: "简体中文" },
+  { code: "en", label: "English" },
   { code: "fr", label: "Français" },
   { code: "de", label: "Deutsch" },
   { code: "es", label: "Español" },
@@ -81,7 +81,6 @@ const DICT = {
     joinTeamBtn: "Join {team}",
     emptySlot: "Open seat",
     passChip: "Pass",
-    lastPlayLabel: "Last play: {name} · {combo}",
     lastPlayBadge: "Last play",
     deselectBtn: "Deselect all",
     passBtn: "Pass",
@@ -228,7 +227,6 @@ const DICT = {
     joinTeamBtn: "加入{team}",
     emptySlot: "空位",
     passChip: "过牌",
-    lastPlayLabel: "最新出牌：{name} · {combo}",
     lastPlayBadge: "最新出牌",
     deselectBtn: "取消全选",
     passBtn: "过牌",
@@ -401,7 +399,6 @@ const DICT = {
     joinTeamBtn: "Rejoindre {team}",
     emptySlot: "Place libre",
     passChip: "Passe",
-    lastPlayLabel: "Dernier coup : {name} · {combo}",
     lastPlayBadge: "Dernier coup",
     deselectBtn: "Tout désélectionner",
     passBtn: "Passer",
@@ -574,7 +571,6 @@ const DICT = {
     joinTeamBtn: "{team} beitreten",
     emptySlot: "Freier Platz",
     passChip: "Passen",
-    lastPlayLabel: "Letzter Zug: {name} · {combo}",
     lastPlayBadge: "Letzter Zug",
     deselectBtn: "Alle abwählen",
     passBtn: "Passen",
@@ -747,7 +743,6 @@ const DICT = {
     joinTeamBtn: "Unirse a {team}",
     emptySlot: "Asiento libre",
     passChip: "Paso",
-    lastPlayLabel: "Última jugada: {name} · {combo}",
     lastPlayBadge: "Última jugada",
     deselectBtn: "Deseleccionar todo",
     passBtn: "Pasar",
@@ -868,11 +863,12 @@ const DICT = {
 
 function normalizeLang(input) {
   const raw = String(input || "").trim().toLowerCase();
-  if (raw === "zh" || raw.startsWith("zh-")) return "zh-CN";
+  if (raw === "en" || raw.startsWith("en-")) return "en";
   if (raw === "fr" || raw.startsWith("fr-")) return "fr";
   if (raw === "de" || raw.startsWith("de-")) return "de";
   if (raw === "es" || raw.startsWith("es-")) return "es";
-  return "en";
+  if (raw === "zh" || raw.startsWith("zh-")) return "zh-CN";
+  return "zh-CN";
 }
 
 function detectInitialLang() {
@@ -888,10 +884,7 @@ function detectInitialLang() {
       if (saved && DICT[saved]) return saved;
     }
   } catch {}
-  if (typeof navigator !== "undefined" && navigator.language) {
-    return normalizeLang(navigator.language);
-  }
-  return "en";
+  return "zh-CN";
 }
 
 let currentLang = detectInitialLang();
@@ -902,7 +895,7 @@ function getLang() {
 
 function setLang(lang) {
   const next = normalizeLang(lang);
-  currentLang = DICT[next] ? next : "en";
+  currentLang = DICT[next] ? next : "zh-CN";
   try {
     if (typeof localStorage !== "undefined") localStorage.setItem("guandan-lang", currentLang);
   } catch {}
@@ -1051,6 +1044,7 @@ if (typeof module !== "undefined" && module.exports) {
     LANGUAGES,
     DICT,
     normalizeLang,
+    detectInitialLang,
     getLang,
     setLang,
     t,

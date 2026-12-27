@@ -56,6 +56,7 @@ function populateLangSelectors() {
       const opt = document.createElement("option");
       opt.value = lang.code;
       opt.textContent = lang.label;
+      if (lang.code === getLang()) opt.selected = true;
       sel.appendChild(opt);
     }
     sel.value = getLang();
@@ -949,6 +950,7 @@ function renderCenter(view) {
   plays.innerHTML = "";
   const label = document.getElementById("trick-label");
   label.className = "trick-label";
+  label.hidden = false;
   renderTributeBanner(view);
   if (view.phase === "lobby") {
     label.textContent = t("waitingLobbyCenter");
@@ -960,16 +962,8 @@ function renderCenter(view) {
   } else if (view.phase === "tributeReturn") {
     label.textContent = t("tributeCenter");
   } else if (view.trick?.current) {
-    const comboText = tCombo(view.trick.current, view.handLevel);
-    if (view.trick.lastPlayer != null) {
-      label.className = "trick-label last-play-pill";
-      label.textContent = t("lastPlayLabel", {
-        name: seatDisplayName(view, view.trick.lastPlayer),
-        combo: comboText,
-      });
-    } else {
-      label.textContent = comboText;
-    }
+    label.textContent = "";
+    label.hidden = true;
   } else if (view.phase === "playing") {
     label.textContent = t("leadCenter");
   } else if (view.phase === "handOver" || view.phase === "matchOver") {

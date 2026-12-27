@@ -304,6 +304,7 @@ details { margin-top: 1.2rem; color: #d7cbb3; }
   gap: 0.45rem;
   text-align: center;
 }
+.trick-label[hidden] { display: none; }
 .trick-label { color: #f3e6c4; margin-bottom: 0; }
 .tribute-banner[hidden] { display: none; }
 .tribute-banner {
@@ -411,19 +412,6 @@ details { margin-top: 1.2rem; color: #d7cbb3; }
   align-items: flex-end;
   gap: 0.55rem;
   min-height: 76px;
-}
-.last-play-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0.25rem 0.75rem;
-  border-radius: 999px;
-  background: rgba(201, 173, 90, 0.16);
-  border: 1px solid #c9ad5a;
-  color: #e8d89c;
-  font-weight: 700;
-  font-size: 0.9rem;
-  box-shadow: 0 0 10px rgba(201, 173, 90, 0.18);
 }
 .center-play {
   display: flex;
@@ -651,7 +639,6 @@ details { margin-top: 1.2rem; color: #d7cbb3; }
     padding-left: 0;
     border-left: 0;
   }
-  .last-play-pill { font-size: 0.8rem; padding: 0.2rem 0.6rem; }
   .center-plays { gap: 0.35rem; }
   .center-play { padding: 0.22rem 0.35rem; }
   .lobby-teams { grid-template-columns: 1fr; }
@@ -1015,10 +1002,6 @@ body.mobile-mode .center {
   gap: 0.3rem;
   overflow-y: auto;
   padding: 2px 0;
-}
-body.mobile-mode .last-play-pill {
-  font-size: 0.75rem;
-  padding: 0.16rem 0.55rem;
 }
 body.mobile-mode .tribute-banner {
   padding: 0.3rem 0.48rem;

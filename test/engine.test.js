@@ -503,7 +503,6 @@ describe("match engine", () => {
       "leaveGame",
       "leftGameNotice",
       "logLeftGameBot",
-      "lastPlayLabel",
       "lastPlayBadge",
       "tributeGivenTitle",
       "tributeDoubleTitle",
@@ -539,6 +538,7 @@ describe("match engine", () => {
       i18n.setLang(lang);
       assert.equal("hintBtn" in i18n.DICT[lang], false, `hintBtn should be removed from ${lang}`);
       assert.equal("noBeatingPlay" in i18n.DICT[lang], false, `noBeatingPlay should be removed from ${lang}`);
+      assert.equal("lastPlayLabel" in i18n.DICT[lang], false, `lastPlayLabel should be removed from ${lang}`);
       for (const key of requiredKeys) {
         assert.ok(i18n.DICT[lang][key], `Missing ${key} in ${lang}`);
       }
@@ -556,7 +556,64 @@ describe("match engine", () => {
       assert.match(leftLog, /Ada/);
       assert.match(leftLog, /Bot 1/);
     }
-    i18n.setLang("en");
+    i18n.setLang("zh-CN");
+  });
+
+  it("defaults unconditionally to zh-CN when localStorage is empty, respects saved language overrides, and removes the Last play pill", () => {
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const vm = require("node:vm");
+    const html = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
+    const css = fs.readFileSync(path.join(__dirname, "..", "public", "style.css"), "utf8");
+    const appJs = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
+    const i18nSrc = fs.readFileSync(path.join(__dirname, "..", "public", "i18n.js"), "utf8");
+
+    // HTML declares zh-CN default
+    assert.match(html, /<html\s+lang="zh-CN">/);
+
+    // Last play text box (.last-play-pill / lastPlayLabel) is removed while card highlight & badge remain
+    assert.equal(css.includes(".last-play-pill"), false);
+    assert.equal(appJs.includes("last-play-pill"), false);
+    assert.equal(appJs.includes("lastPlayLabel"), false);
+    assert.equal(css.includes(".center-play.last-play"), true);
+    assert.equal(css.includes(".last-play-badge"), true);
+
+    // Run i18n.js inside a simulated English-browser environment with empty localStorage -> must still default to zh-CN
+    const runI18nInEnv = ({ savedLang = null, search = "", navLang = "en-US" } = {}) => {
+      const store = new Map();
+      if (savedLang) store.set("guandan-lang", savedLang);
+      const sandbox = {
+        window: { location: { search } },
+        navigator: { language: navLang },
+        document: { documentElement: { lang: "" }, title: "" },
+        localStorage: {
+          getItem: (k) => (store.has(k) ? store.get(k) : null),
+          setItem: (k, v) => store.set(k, String(v)),
+        },
+        URLSearchParams,
+        module: { exports: {} },
+      };
+      sandbox.exports = sandbox.module.exports;
+      vm.runInNewContext(i18nSrc, sandbox);
+      return { exp: sandbox.module.exports, store, doc: sandbox.document };
+    };
+
+    const freshEnBrowser = runI18nInEnv({ navLang: "en-US" });
+    assert.equal(freshEnBrowser.exp.getLang(), "zh-CN");
+    assert.equal(freshEnBrowser.exp.LANGUAGES[0].code, "zh-CN");
+    assert.equal(freshEnBrowser.doc.documentElement.lang, "zh-CN");
+    assert.equal(freshEnBrowser.exp.t("brand"), "掼蛋");
+
+    // Switching languages persists to localStorage and overrides default on reload
+    freshEnBrowser.exp.setLang("en");
+    assert.equal(freshEnBrowser.store.get("guandan-lang"), "en");
+    assert.equal(freshEnBrowser.exp.getLang(), "en");
+
+    for (const saved of ["en", "fr", "de", "es"]) {
+      const reloaded = runI18nInEnv({ savedLang: saved, navLang: "zh-CN" });
+      assert.equal(reloaded.exp.getLang(), saved);
+      assert.equal(reloaded.doc.documentElement.lang, saved);
+    }
   });
 
   it("detects unplayable human turns privately, auto-passes cleanly, and preserves Jie Feng handoff", () => {
