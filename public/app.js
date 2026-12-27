@@ -884,22 +884,12 @@ function renderTributeBanner(view) {
       if (ex.returned) {
         const retWrap = document.createElement("div");
         retWrap.className = "tribute-return";
-        if (ex.returned.hidden) {
-          const back = document.createElement("span");
-          back.className = "tribute-card-back";
-          back.setAttribute("aria-hidden", "true");
-          retWrap.appendChild(back);
-          const lbl = document.createElement("span");
-          lbl.textContent = t("tributeReturnedHidden");
-          retWrap.appendChild(lbl);
-        } else {
-          const lbl = document.createElement("span");
-          lbl.textContent = t("tributeReturnedLabel");
-          retWrap.appendChild(lbl);
-          const retCard = cardNode(ex.returned, { small: true });
-          retCard.classList.add("tribute-return-card");
-          retWrap.appendChild(retCard);
-        }
+        const lbl = document.createElement("span");
+        lbl.textContent = t("tributeReturnedLabel");
+        retWrap.appendChild(lbl);
+        const retCard = cardNode(ex.returned, { small: true });
+        retCard.classList.add("tribute-return-card");
+        retWrap.appendChild(retCard);
         item.appendChild(retWrap);
       }
 

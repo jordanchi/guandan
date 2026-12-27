@@ -555,9 +555,9 @@ function applyReturn(room, seat, cardId) {
   room.tribute.pendingReturns = room.tribute.pendingReturns.filter((s) => s !== seat);
   pushLog(
     room,
-    `${seatName(room, seat)} returned a card to ${seatName(room, exchange.from)}.`,
+    `${seatName(room, seat)} returned ${cardLabel(card)} to ${seatName(room, exchange.from)}.`,
     "returnedTribute",
-    { from: seatName(room, seat), to: seatName(room, exchange.from) }
+    { from: seatName(room, seat), card: cardLabel(card), to: seatName(room, exchange.from) }
   );
   if (room.tribute.pendingReturns.length === 0) {
     const leader = room.tribute.exchanges[0].from;
@@ -1009,11 +1009,7 @@ function viewFor(room, playerId) {
             from: ex.from,
             to: ex.to,
             tribute: ex.tribute,
-            returned: ex.returned
-              ? ex.to === you || ex.from === you
-                ? ex.returned
-                : { hidden: true }
-              : null,
+            returned: ex.returned || null,
           })),
         }
       : null,

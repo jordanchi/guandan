@@ -456,15 +456,19 @@ describe("match engine", () => {
     assert.equal(engine.applyReturn(room, 0, "ada-6d").ok, true);
     assert.equal(room.phase, "playing");
 
-    // During start of playing (trick 1), tribute card remains visible to everyone, return stays private
-    const adaViewPlay = engine.viewFor(room, "p0");
-    const danViewPlay = engine.viewFor(room, "p3");
-    const bobViewPlay = engine.viewFor(room, "p1");
-    assert.equal(adaViewPlay.tribute.exchanges[0].tribute.id, "dan-rj");
-    assert.equal(adaViewPlay.tribute.exchanges[0].returned.id, "ada-6d");
-    assert.equal(danViewPlay.tribute.exchanges[0].returned.id, "ada-6d");
-    assert.equal(bobViewPlay.tribute.exchanges[0].tribute.id, "dan-rj");
-    assert.deepEqual(bobViewPlay.tribute.exchanges[0].returned, { hidden: true });
+    // During trick 1, BOTH tribute-given and return-tribute cards are shown face-up to ALL 4 seats (including bystanders)
+    for (const pid of ["p0", "p1", "p2", "p3"]) {
+      const v = engine.viewFor(room, pid);
+      assert.equal(v.tribute.exchanges[0].tribute.id, "dan-rj");
+      assert.equal(v.tribute.exchanges[0].returned.id, "ada-6d");
+      assert.equal(v.tribute.exchanges[0].returned.rank, 6);
+      assert.equal(v.tribute.exchanges[0].returned.suit, "D");
+      assert.equal("hidden" in v.tribute.exchanges[0].returned, false);
+      const retLog = v.log.find((e) => e.key === "returnedTribute");
+      assert.ok(retLog);
+      assert.equal(retLog.params.card, "6♦");
+      assert.match(retLog.text, /6♦/);
+    }
 
     // Completing trick 1 (lead + 3 passes) clears the tribute graphic cleanly
     assert.equal(room.turn, 3);
@@ -473,6 +477,78 @@ describe("match engine", () => {
     assert.equal(engine.passTurn(room, 1).ok, true);
     assert.equal(engine.passTurn(room, 2).ok, true);
     assert.equal(engine.viewFor(room, "p1").tribute, null);
+
+    // Double tribute: both tribute-given AND both return-tribute cards are face-up to all 4 seats
+    const dbl = engine.createRoom("DBLT");
+    engine.sit(dbl, { id: "p0", name: "Ada" }, 0);
+    engine.sit(dbl, { id: "p1", name: "Bob" }, 1);
+    engine.sit(dbl, { id: "p2", name: "Cara" }, 2);
+    engine.sit(dbl, { id: "p3", name: "Dan" }, 3);
+    engine.startMatch(dbl, "p0", { fillEmpty: false });
+    dbl.handLevel = 4;
+    dbl.lastResult = {
+      banker: 0,
+      follower: 2,
+      third: 1,
+      last: 3,
+      winnerTeam: 0,
+      gain: 3,
+      partnerPlace: 2,
+      dwellers: [1, 3],
+      finishOrder: [0, 2, 1, 3],
+      matchWon: false,
+    };
+    do {
+      dbl.handNumber = 1;
+      engine.startHand(dbl);
+    } while (dbl.phase !== "tributePay");
+
+    dbl.hands[1] = [
+      { id: "bob-bj", rank: "BJ", suit: "J", deck: 0 },
+      { id: "bob-5s", rank: 5, suit: "S", deck: 0 },
+    ];
+    dbl.hands[3] = [
+      { id: "dan-rj", rank: "RJ", suit: "J", deck: 0 },
+      { id: "dan-6c", rank: 6, suit: "C", deck: 0 },
+    ];
+    dbl.hands[0] = [
+      { id: "ada-7d", rank: 7, suit: "D", deck: 0 },
+      { id: "ada-ks", rank: 13, suit: "S", deck: 0 },
+    ];
+    dbl.hands[2] = [
+      { id: "cara-8h", rank: 8, suit: "H", deck: 0 },
+      { id: "cara-qs", rank: 12, suit: "S", deck: 0 },
+    ];
+
+    assert.equal(engine.applyTribute(dbl, 1, "bob-bj").ok, true);
+    assert.equal(engine.applyTribute(dbl, 3, "dan-rj").ok, true);
+    assert.equal(dbl.phase, "tributeReturn");
+
+    // First return (Ada returns 7♦ to Dan) -> already face-up to all 4 seats while Cara still returns
+    assert.equal(engine.applyReturn(dbl, 0, "ada-7d").ok, true);
+    for (const pid of ["p0", "p1", "p2", "p3"]) {
+      const v = engine.viewFor(dbl, pid);
+      assert.equal(v.tribute.exchanges.length, 2);
+      assert.equal(v.tribute.exchanges[0].tribute.id, "dan-rj");
+      assert.equal(v.tribute.exchanges[0].returned.id, "ada-7d");
+      assert.equal(v.tribute.exchanges[1].tribute.id, "bob-bj");
+      assert.equal(v.tribute.exchanges[1].returned, null);
+    }
+
+    // Second return (Cara returns 8♥ to Bob) -> all 4 cards face-up to all 4 seats + in game log
+    assert.equal(engine.applyReturn(dbl, 2, "cara-8h").ok, true);
+    assert.equal(dbl.phase, "playing");
+    for (const pid of ["p0", "p1", "p2", "p3"]) {
+      const v = engine.viewFor(dbl, pid);
+      assert.equal(v.tribute.exchanges[0].tribute.id, "dan-rj");
+      assert.equal(v.tribute.exchanges[0].returned.id, "ada-7d");
+      assert.equal(v.tribute.exchanges[1].tribute.id, "bob-bj");
+      assert.equal(v.tribute.exchanges[1].returned.id, "cara-8h");
+      const retCards = v.log
+        .filter((e) => e.key === "returnedTribute")
+        .map((e) => e.params.card);
+      assert.deepEqual(retCards, ["7♦", "8♥"]);
+    }
   });
 
   it("uses 过牌 in Simplified Chinese, Red/Blue teams, Leave game, Last play, and removes Hint across all 5 languages", () => {
@@ -509,7 +585,6 @@ describe("match engine", () => {
       "tributeResistedTitle",
       "tributeResistedDetail",
       "tributeReturnedLabel",
-      "tributeReturnedHidden",
       "logTeamWonMatchOn",
       "logStayedOnAce",
       "logAceFailedAttempt",
@@ -539,9 +614,17 @@ describe("match engine", () => {
       assert.equal("hintBtn" in i18n.DICT[lang], false, `hintBtn should be removed from ${lang}`);
       assert.equal("noBeatingPlay" in i18n.DICT[lang], false, `noBeatingPlay should be removed from ${lang}`);
       assert.equal("lastPlayLabel" in i18n.DICT[lang], false, `lastPlayLabel should be removed from ${lang}`);
+      assert.equal("tributeReturnedHidden" in i18n.DICT[lang], false, `tributeReturnedHidden should be removed from ${lang}`);
       for (const key of requiredKeys) {
         assert.ok(i18n.DICT[lang][key], `Missing ${key} in ${lang}`);
       }
+      const retLog = i18n.tLog(
+        { key: "returnedTribute", params: { from: "Ada", card: "6♦", to: "Dan" } },
+        4
+      );
+      assert.match(retLog, /Ada/);
+      assert.match(retLog, /6♦/);
+      assert.match(retLog, /Dan/);
       const autoLog = i18n.tLog({ key: "autoPassed", params: { name: "Ada" } }, 2);
       assert.match(autoLog, /Ada/);
       const stayed = i18n.tLog(

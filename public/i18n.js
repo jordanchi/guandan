@@ -121,7 +121,6 @@ const DICT = {
     tributeResistedDetail: "{names} held both Red Jokers",
     tributePendingPay: "Paying tribute…",
     tributeReturnedLabel: "Returned",
-    tributeReturnedHidden: "Card returned",
     connecting: "Connecting…",
     reconnecting: "Reconnecting…",
     connectionHiccup: "Connection hiccup — reconnecting…",
@@ -152,7 +151,7 @@ const DICT = {
     logLeadsFirstTrick: "{name} leads the first trick.",
     logTributeResisted: "Tribute resisted: a dweller held both red jokers. {name} leads.",
     logPaidTribute: "{from} paid tribute {card} to {to}.",
-    logReturnedTribute: "{from} returned a card to {to}.",
+    logReturnedTribute: "{from} returned {card} to {to}.",
     logLeadsAfterTribute: "{name} leads after tribute.",
     logPlayed: "{name} played {combo}.",
     logFinished: "{name} finished {place}.",
@@ -267,7 +266,6 @@ const DICT = {
     tributeResistedDetail: "{names} 手握双大王",
     tributePendingPay: "等待进贡…",
     tributeReturnedLabel: "还贡",
-    tributeReturnedHidden: "已还贡",
     connecting: "正在连接…",
     reconnecting: "正在重连…",
     connectionHiccup: "网络波动，正在重连…",
@@ -298,7 +296,7 @@ const DICT = {
     logLeadsFirstTrick: "{name} 率先领出。",
     logTributeResisted: "抗贡成功：进贡方手握双大王，由 {name} 领出。",
     logPaidTribute: "{from} 向 {to} 进贡了 {card}。",
-    logReturnedTribute: "{from} 向 {to} 还贡了一张牌。",
+    logReturnedTribute: "{from} 向 {to} 还贡了 {card}。",
     logLeadsAfterTribute: "进还贡完成，{name} 领出。",
     logPlayed: "{name} 打出了 {combo}。",
     logFinished: "{name} 出完手牌，获得{place}。",
@@ -439,7 +437,6 @@ const DICT = {
     tributeResistedDetail: "{names} détient les deux jokers rouges",
     tributePendingPay: "En attente du tribut…",
     tributeReturnedLabel: "Rendu",
-    tributeReturnedHidden: "Carte rendue",
     connecting: "Connexion…",
     reconnecting: "Reconnexion…",
     connectionHiccup: "Coupure réseau — reconnexion…",
@@ -470,7 +467,7 @@ const DICT = {
     logLeadsFirstTrick: "{name} entame le premier pli.",
     logTributeResisted: "Tribut refusé : un joueur a les deux jokers rouges. {name} entame.",
     logPaidTribute: "{from} a payé le tribut {card} à {to}.",
-    logReturnedTribute: "{from} a rendu une carte à {to}.",
+    logReturnedTribute: "{from} a rendu {card} à {to}.",
     logLeadsAfterTribute: "{name} entame après le tribut.",
     logPlayed: "{name} a joué {combo}.",
     logFinished: "{name} a terminé {place}.",
@@ -611,7 +608,6 @@ const DICT = {
     tributeResistedDetail: "{names} hat beide roten Joker",
     tributePendingPay: "Tribut ausstehend…",
     tributeReturnedLabel: "Zurück",
-    tributeReturnedHidden: "Karte zurückgegeben",
     connecting: "Verbinde…",
     reconnecting: "Verbinde neu…",
     connectionHiccup: "Verbindungsstörung — verbinde neu…",
@@ -642,7 +638,7 @@ const DICT = {
     logLeadsFirstTrick: "{name} eröffnet den ersten Stich.",
     logTributeResisted: "Tribut abgewehrt: beide roten Joker auf der Hand. {name} eröffnet.",
     logPaidTribute: "{from} zahlte Tribut {card} an {to}.",
-    logReturnedTribute: "{from} gab eine Karte an {to} zurück.",
+    logReturnedTribute: "{from} gab {card} an {to} zurück.",
     logLeadsAfterTribute: "{name} eröffnet nach dem Tribut.",
     logPlayed: "{name} spielte {combo}.",
     logFinished: "{name} beendete als {place}",
@@ -783,7 +779,6 @@ const DICT = {
     tributeResistedDetail: "{names} tiene ambos comodines rojos",
     tributePendingPay: "Esperando tributo…",
     tributeReturnedLabel: "Devuelta",
-    tributeReturnedHidden: "Carta devuelta",
     connecting: "Conectando…",
     reconnecting: "Reconectando…",
     connectionHiccup: "Corte de red — reconectando…",
@@ -814,7 +809,7 @@ const DICT = {
     logLeadsFirstTrick: "{name} abre la primera baza.",
     logTributeResisted: "Tributo resistido: alguien tenía los dos comodines rojos. Abre {name}.",
     logPaidTribute: "{from} pagó tributo {card} a {to}.",
-    logReturnedTribute: "{from} devolvió una carta a {to}.",
+    logReturnedTribute: "{from} devolvió {card} a {to}.",
     logLeadsAfterTribute: "{name} abre tras el tributo.",
     logPlayed: "{name} jugó {combo}.",
     logFinished: "{name} terminó {place}.",
@@ -988,7 +983,11 @@ function tLog(entry, handLevel) {
     case "paidTribute":
       return t("logPaidTribute", { from: p.from, card: p.card, to: p.to });
     case "returnedTribute":
-      return t("logReturnedTribute", { from: p.from, to: p.to });
+      return t("logReturnedTribute", {
+        from: p.from,
+        card: p.card || t("tributeReturnedLabel"),
+        to: p.to,
+      });
     case "leadsAfterTribute":
       return t("logLeadsAfterTribute", { name: p.name });
     case "played":
