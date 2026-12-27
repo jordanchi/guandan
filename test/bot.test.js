@@ -3,8 +3,20 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const engine = require("../game/engine");
-const { stepBot } = require("../game/bot");
-const { suggestPlay, chooseReturnCard, chooseInterpretation } = require("../game/combos");
+const { stepBot, tableContext } = require("../game/bot");
+const {
+  buildPublicTracker,
+  isBossPlay,
+  findGuaranteedWinOut,
+  normalizeDifficulty,
+} = require("../game/ai");
+const {
+  suggestPlay,
+  chooseReturnCard,
+  chooseInterpretation,
+  legalPlays,
+  analyze,
+} = require("../game/combos");
 
 function C(id, suit, rank, deck = 0) {
   return { id, suit, rank, deck };
@@ -254,5 +266,175 @@ describe("bot strategy", () => {
     assert.ok(seenTypes.has("pair"));
     assert.ok(seenTypes.has("straight"));
     assert.ok(seenTypes.has("fullHouse"));
+  });
+
+  it("tracks public played cards and detects boss singles, pairs, and bombs accurately", () => {
+    const level = 2;
+    const hand = [C("h1", "J", "BJ"), C("h2", "S", 2), C("h3", "S", 14)];
+
+    // Before Red Jokers are played, Black Joker is NOT a boss single
+    const before = buildPublicTracker(hand, level, {
+      playedCards: [],
+      seatCounts: [3, 10, 10, 10],
+      mySeat: 0,
+    });
+    assert.equal(isBossPlay(chooseInterpretation([C("h1", "J", "BJ")], level), before), false);
+
+    // Once both Red Jokers are publicly played, Black Joker becomes the unbeatable boss single
+    const playedBothRJ = [C("p1", "J", "RJ", 0), C("p2", "J", "RJ", 1)];
+    const afterRJ = buildPublicTracker(hand, level, {
+      playedCards: playedBothRJ,
+      seatCounts: [3, 10, 10, 10],
+      mySeat: 0,
+    });
+    assert.equal(isBossPlay(chooseInterpretation([C("h1", "J", "BJ")], level), afterRJ), true);
+    assert.equal(isBossPlay(chooseInterpretation([C("h2", "S", 2)], level), afterRJ), false);
+
+    // Once all Jokers are gone (2 RJ + other BJ played, we hold 1 BJ), level card 2 becomes boss only after both BJs are accounted for too
+    const playedAllJokers = [...playedBothRJ, C("p3", "J", "BJ", 1)];
+    const handNoJokers = [C("h2", "S", 2), C("h3", "S", 14)];
+    const afterAllJokers = buildPublicTracker(handNoJokers, level, {
+      playedCards: [...playedAllJokers, C("p4", "J", "BJ", 0)],
+      seatCounts: [2, 10, 10, 10],
+      mySeat: 0,
+    });
+    assert.equal(isBossPlay(chooseInterpretation([C("h2", "S", 2)], level), afterAllJokers), true);
+    assert.equal(isBossPlay(chooseInterpretation([C("h3", "S", 14)], level), afterAllJokers), false);
+  });
+
+  it("detects exact 2-turn and 3-turn guaranteed endgame win-out sequences on Hard", () => {
+    const level = 2;
+    // 2-turn forced finish: Red Joker (unbeatable boss) + weak single 4 -> must lead RJ first, never weak 4!
+    const twoTurnHand = [C("rj", "J", "RJ"), C("s4", "S", 4)];
+    const tracker2 = buildPublicTracker(twoTurnHand, level, {
+      playedCards: [],
+      seatCounts: [2, 3, 5, 3],
+      mySeat: 0,
+    });
+    const win2 = findGuaranteedWinOut(
+      twoTurnHand,
+      level,
+      null,
+      true,
+      legalPlays(twoTurnHand, level, null),
+      legalPlays,
+      analyze,
+      tracker2
+    );
+    assert.ok(win2);
+    assert.equal(win2.cards[0].rank, "RJ");
+
+    // 3-turn forced finish: 4-bomb (8888) + Red Joker + weak pair (55) with 5-card opponents -> plays control (RJ or 8888) first!
+    const threeTurnHand = [
+      C("b1", "S", 8),
+      C("b2", "H", 8),
+      C("b3", "D", 8),
+      C("b4", "C", 8),
+      C("rj", "J", "RJ"),
+      C("p1", "S", 5),
+      C("p2", "D", 5),
+    ];
+    const play3 = suggestPlay(threeTurnHand, level, null, {
+      difficulty: "hard",
+      leading: true,
+      mySeat: 0,
+      seatCounts: [7, 5, 6, 5],
+      playedCards: [],
+    });
+    assert.ok(play3);
+    assert.equal(play3.interpretation.bomb || play3.cards[0].rank === "RJ", true);
+  });
+
+  it("differentiates Easy, Medium, and Hard on tribute return and partnership/blocking tactics", () => {
+    assert.equal(normalizeDifficulty("HARD"), "hard");
+    assert.equal(normalizeDifficulty("easy"), "easy");
+    assert.equal(normalizeDifficulty("unknown"), "medium");
+
+    // Tribute return: Easy greedily returns lowest card (3 from pair 33); Hard preserves pair 33 and returns isolated 4
+    const returnHand = [
+      C("1", "S", 3),
+      C("2", "D", 3),
+      C("3", "C", 4),
+      C("4", "S", 6),
+      C("5", "D", 6),
+      C("6", "S", 14),
+    ];
+    assert.equal(chooseReturnCard(returnHand, 2, { difficulty: "easy" }).rank, 3);
+    assert.equal(chooseReturnCard(returnHand, 2, { difficulty: "hard" }).rank, 4);
+
+    // Hard partnership Jie Feng: when partner just finished with the winning trick, Hard passes for free Jie Feng
+    const current = chooseInterpretation([C("x", "S", 9)], 2, null);
+    const hardHand = [C("1", "S", 14), C("2", "S", 5), C("3", "D", 5)];
+    const jieFeng = suggestPlay(hardHand, 2, current, {
+      difficulty: "hard",
+      leading: false,
+      partnerWinning: true,
+      partnerFinished: true,
+      partnerCount: 0,
+      mySeat: 0,
+      seatCounts: [3, 6, 0, 6],
+      allowSmartPass: true,
+    });
+    assert.equal(jieFeng, null);
+  });
+
+  it("guarantees Hard bot never peeks at opponents' hidden hands (strictly public info)", () => {
+    const level = 5;
+    const myHand = [
+      C("m1", "S", 3),
+      C("m2", "D", 3),
+      C("m3", "S", 7),
+      C("m4", "H", 8),
+      C("m5", "D", 9),
+      C("m6", "C", 10),
+      C("m7", "S", 11),
+      C("m8", "S", 13),
+      C("m9", "H", 14),
+      C("m10", "J", "BJ"),
+    ];
+
+    function makeScenario(otherHands) {
+      const room = engine.createRoom("NOPEEK");
+      engine.sit(room, { id: "p0", name: "H0" }, 0);
+      engine.setBotDifficulty(room, "p0", "hard");
+      engine.startMatch(room, "p0", { fillEmpty: true });
+      room.seats[0].bot = true;
+      room.handLevel = level;
+      room.phase = "playing";
+      room.turn = 0;
+      room.playedCards = [C("pl1", "J", "RJ", 0), C("pl2", "J", "RJ", 1), C("pl3", "S", 12, 0)];
+      room.trick = {
+        current: chooseInterpretation([C("t1", "D", 9, 1)], level, null),
+        lastPlayer: 3,
+        plays: [null, null, null, { type: "play", cards: [C("t1", "D", 9, 1)] }],
+      };
+      room.hands = [myHand.map((c) => ({ ...c })), ...otherHands];
+      return room;
+    }
+
+    const roomA = makeScenario([
+      [C("a1", "S", 2), C("a2", "D", 2), C("a3", "C", 2), C("a4", "S", 4), C("a5", "D", 4)],
+      [C("b1", "S", 6), C("b2", "D", 6), C("b3", "C", 6), C("b4", "H", 6), C("b5", "S", 14)],
+      [C("c1", "S", 13), C("c2", "D", 13), C("c3", "C", 13), C("c4", "H", 13), C("c5", "J", "BJ", 1)],
+    ]);
+
+    // Completely different hidden cards in seats 1, 2, 3 — exact same seat counts (5, 5, 5) and public state!
+    const roomB = makeScenario([
+      [C("x1", "S", 3, 1), C("x2", "H", 4, 1), C("x3", "C", 7, 1), C("x4", "D", 8, 1), C("x5", "S", 10, 1)],
+      [C("y1", "H", 11, 1), C("y2", "D", 12, 1), C("y3", "C", 14, 1), C("y4", "S", 2, 1), C("y5", "H", 2, 1)],
+      [C("z1", "C", 3, 1), C("z2", "S", 6, 1), C("z3", "D", 9, 1), C("z4", "C", 11, 1), C("z5", "H", 12, 1)],
+    ]);
+
+    // Public context must be strictly identical despite completely different hidden hands
+    assert.deepEqual(tableContext(roomA, 0), tableContext(roomB, 0));
+
+    stepBot(roomA, engine);
+    stepBot(roomB, engine);
+
+    assert.deepEqual(
+      roomA.hands[0].map((c) => c.id),
+      roomB.hands[0].map((c) => c.id)
+    );
+    assert.equal(roomA.turn, roomB.turn);
   });
 });

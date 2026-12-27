@@ -801,4 +801,72 @@ describe("match engine", () => {
     assert.match(cardFaceJs, /class="card-corner"/);
     assert.match(cardFaceJs, /class="suit-mini"/);
   });
+
+  it("supports host-only botDifficulty in lobby, exposes it in viewFor, applies to Leave-game bots, and localizes all 5 languages", () => {
+    const room = engine.createRoom("DIFF");
+    assert.equal(room.botDifficulty, "medium");
+
+    const host = { id: "p0", name: "Host" };
+    const guest = { id: "p1", name: "Guest" };
+    engine.sit(room, host, 0);
+    engine.sit(room, guest, 1);
+
+    assert.equal(engine.viewFor(room, host.id).botDifficulty, "medium");
+    assert.equal(engine.viewFor(room, guest.id).botDifficulty, "medium");
+
+    // Non-host cannot change difficulty
+    const guestErr = engine.setBotDifficulty(room, guest.id, "hard");
+    assert.equal(guestErr.error, "Only the host can change bot difficulty.");
+    assert.equal(room.botDifficulty, "medium");
+
+    // Invalid value rejected
+    const badErr = engine.setBotDifficulty(room, host.id, "impossible");
+    assert.equal(badErr.error, "Choose Easy, Medium, or Hard.");
+
+    // Host updates difficulty to hard
+    assert.equal(engine.setBotDifficulty(room, host.id, "hard").ok, true);
+    assert.equal(room.botDifficulty, "hard");
+    assert.equal(engine.viewFor(room, host.id).botDifficulty, "hard");
+    assert.equal(engine.viewFor(room, guest.id).botDifficulty, "hard");
+
+    // Start match -> changing difficulty mid-match is rejected
+    assert.equal(engine.startMatch(room, host.id, { fillEmpty: true }).ok, true);
+    const midErr = engine.setBotDifficulty(room, host.id, "easy");
+    assert.equal(midErr.error, "You can only change bot difficulty before a match starts.");
+    assert.equal(room.botDifficulty, "hard");
+
+    // Human leaving mid-match becomes a bot inheriting room.botDifficulty ("hard")
+    assert.equal(engine.leaveGame(room, guest.id).ok, true);
+    assert.equal(room.seats[1].bot, true);
+    const { tableContext } = require("../game/bot");
+    assert.equal(tableContext(room, 1).difficulty, "hard");
+    assert.equal(tableContext(room, 2).difficulty, "hard");
+
+    // Verify all 5 languages have bot difficulty labels and localized error messages
+    const i18n = require("../public/i18n");
+    const prevLang = i18n.getLang();
+    const expected = {
+      "zh-CN": ["简单", "普通", "困难"],
+      en: ["Easy", "Medium", "Hard"],
+      fr: ["Facile", "Moyen", "Difficile"],
+      de: ["Leicht", "Mittel", "Schwer"],
+      es: ["Fácil", "Medio", "Difícil"],
+    };
+    try {
+      for (const [lang, [e, m, h]] of Object.entries(expected)) {
+        i18n.setLang(lang);
+        assert.ok(i18n.t("botDifficultyLabel").length > 0);
+        assert.equal(i18n.t("botDiffEasy"), e);
+        assert.equal(i18n.t("botDiffMedium"), m);
+        assert.equal(i18n.t("botDiffHard"), h);
+        assert.ok(i18n.tError("Only the host can change bot difficulty.").length > 0);
+        assert.ok(
+          i18n.tError("You can only change bot difficulty before a match starts.").length > 0
+        );
+        assert.ok(i18n.tError("Choose Easy, Medium, or Hard.").length > 0);
+      }
+    } finally {
+      i18n.setLang(prevLang);
+    }
+  });
 });

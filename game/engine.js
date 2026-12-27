@@ -14,6 +14,10 @@ const {
   cardLabel,
 } = require("./cards");
 const {
+  BOT_DIFFICULTIES,
+  normalizeDifficulty,
+} = require("./ai");
+const {
   chooseInterpretation,
   hasAnyLegalPlay,
   highestTributeCard,
@@ -36,7 +40,9 @@ function createRoom(code) {
     phase: "lobby",
     seats: [null, null, null, null],
     hostId: null,
+    botDifficulty: "medium",
     hands: [[], [], [], []],
+    playedCards: [],
     levels: [2, 2],
     aceAttempts: [0, 0],
     declaringTeam: null,
@@ -297,6 +303,7 @@ function startMatch(room, playerId, { fillEmpty = true } = {}) {
   room.winnerTeam = null;
   room.lastResult = null;
   room.lastAutoSkip = null;
+  room.playedCards = [];
   pushLog(room, "Match started. Both teams begin at level 2.", "matchStarted");
   startHand(room, { firstHand: true });
   return { ok: true };
@@ -311,6 +318,7 @@ function startHand(room, { firstHand = false } = {}) {
   room.passesInRow = 0;
   room.tribute = null;
   room.lastAutoSkip = null;
+  room.playedCards = [];
   for (let i = 0; i < 4; i++) {
     room.hands[i] = sortHand(room.hands[i], room.handLevel);
   }
@@ -520,7 +528,13 @@ function finalizeTributePayments(room) {
   // Bots return immediately.
   for (const seat of [...room.tribute.pendingReturns]) {
     if (room.seats[seat]?.bot) {
-      const card = chooseReturnCard(room.hands[seat], room.handLevel);
+      const difficulty = room.seats[seat]?.difficulty || room.botDifficulty || "medium";
+      const card = chooseReturnCard(room.hands[seat], room.handLevel, {
+        difficulty,
+        playedCards: room.playedCards || [],
+        publicTribute: room.tribute.exchanges || [],
+        mySeat: seat,
+      });
       applyReturn(room, seat, card.id);
     }
   }
@@ -604,9 +618,12 @@ function playCards(room, seat, cardIds) {
   }
   for (const card of cards) removeCard(room.hands[seat], card.id);
   room.hands[seat] = sortHand(room.hands[seat], room.handLevel);
+  if (!Array.isArray(room.playedCards)) room.playedCards = [];
+  const playedPublic = cards.map(publicCard);
+  room.playedCards.push(...playedPublic);
   room.trick.plays[seat] = {
     type: "play",
-    cards: cards.map(publicCard),
+    cards: playedPublic,
     interpretation,
   };
   room.trick.current = interpretation;
@@ -945,6 +962,21 @@ function endGame(room, playerId) {
   return { ok: true };
 }
 
+function setBotDifficulty(room, playerId, difficulty) {
+  if (room.hostId !== playerId) {
+    return { error: "Only the host can change bot difficulty." };
+  }
+  if (room.phase !== "lobby") {
+    return { error: "You can only change bot difficulty before a match starts." };
+  }
+  const raw = String(difficulty || "").trim().toLowerCase();
+  if (!BOT_DIFFICULTIES.includes(raw)) {
+    return { error: "Choose Easy, Medium, or Hard." };
+  }
+  room.botDifficulty = raw;
+  return { ok: true, botDifficulty: raw };
+}
+
 function viewFor(room, playerId) {
   const { aceAttempts, declaringTeam } = readAceState(room);
   const seat = findPlayerSeat(room, playerId);
@@ -972,6 +1004,7 @@ function viewFor(room, playerId) {
     phase: room.phase,
     you,
     isHost: Boolean(room.hostId && room.hostId === playerId),
+    botDifficulty: normalizeDifficulty(room.botDifficulty),
     handLevel: room.handLevel,
     handLevelLabel: currentHandLevelLabel(room),
     handNumber: room.handNumber,
@@ -1071,6 +1104,7 @@ module.exports = {
   createRoom,
   sit,
   switchTeam,
+  setBotDifficulty,
   leave,
   leaveGame,
   fillBots,

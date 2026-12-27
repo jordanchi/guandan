@@ -1,6 +1,7 @@
 "use strict";
 
 const { suggestPlay, highestTributeCard, chooseReturnCard } = require("./combos");
+const { normalizeDifficulty } = require("./ai");
 const { partnerOf, teamOf, nextSeat } = require("./cards");
 
 function partnerIsWinning(room, seat) {
@@ -11,13 +12,14 @@ function partnerIsWinning(room, seat) {
 function tableContext(room, seat) {
   const partner = partnerOf(seat);
   const myTeam = teamOf(seat);
-  const partnerCount = room.hands[partner]?.length ?? 0;
+  const seatCounts = [0, 1, 2, 3].map((s) => room.hands[s]?.length ?? 0);
+  const partnerCount = seatCounts[partner];
   const partnerFinished = room.finishOrder.includes(partner);
 
   const oppCounts = [];
   for (let s = 0; s < 4; s++) {
-    if (teamOf(s) !== myTeam && room.hands[s].length > 0) {
-      oppCounts.push(room.hands[s].length);
+    if (teamOf(s) !== myTeam && seatCounts[s] > 0) {
+      oppCounts.push(seatCounts[s]);
     }
   }
   const minOpponentCount = oppCounts.length ? Math.min(...oppCounts) : 27;
@@ -25,17 +27,38 @@ function tableContext(room, seat) {
   let next = nextSeat(seat);
   let nextOpponentCount = 27;
   for (let i = 0; i < 3; i++) {
-    if (teamOf(next) !== myTeam && room.hands[next].length > 0) {
-      nextOpponentCount = room.hands[next].length;
+    if (teamOf(next) !== myTeam && seatCounts[next] > 0) {
+      nextOpponentCount = seatCounts[next];
       break;
     }
     next = nextSeat(next);
   }
 
+  let prev = (seat + 3) % 4;
+  let prevOpponentCount = 27;
+  for (let i = 0; i < 3; i++) {
+    if (teamOf(prev) !== myTeam && seatCounts[prev] > 0) {
+      prevOpponentCount = seatCounts[prev];
+      break;
+    }
+    prev = (prev + 3) % 4;
+  }
+
   const lastPlayer = room.trick?.lastPlayer;
-  const lastPlayerCount = lastPlayer != null ? room.hands[lastPlayer]?.length ?? 27 : 27;
+  const lastPlayerCount = lastPlayer != null ? seatCounts[lastPlayer] ?? 27 : 27;
+  const difficulty = normalizeDifficulty(room.seats[seat]?.difficulty || room.botDifficulty);
+  const publicTribute = (room.tribute?.exchanges || []).map((ex) => ({
+    from: ex.from,
+    to: ex.to,
+    tribute: ex.tribute || null,
+    returned: ex.returned || null,
+  }));
 
   return {
+    difficulty,
+    mySeat: seat,
+    lastPlayer: lastPlayer ?? null,
+    passesInRow: room.passesInRow || 0,
     partnerWinning: partnerIsWinning(room, seat),
     leading: !room.trick?.current,
     partnerCount,
@@ -43,6 +66,11 @@ function tableContext(room, seat) {
     lastPlayerCount,
     minOpponentCount,
     nextOpponentCount,
+    prevOpponentCount,
+    seatCounts,
+    finishOrder: [...(room.finishOrder || [])],
+    playedCards: [...(room.playedCards || [])],
+    publicTribute,
   };
 }
 
@@ -58,7 +86,8 @@ function stepBot(room, engine) {
   if (room.phase === "tributeReturn" && room.tribute) {
     const pending = room.tribute.pendingReturns.find((s) => room.seats[s]?.bot);
     if (pending == null) return false;
-    const card = chooseReturnCard(room.hands[pending], room.handLevel);
+    const ctx = tableContext(room, pending);
+    const card = chooseReturnCard(room.hands[pending], room.handLevel, ctx);
     if (!card) return false;
     engine.applyReturn(room, pending, card.id);
     return true;

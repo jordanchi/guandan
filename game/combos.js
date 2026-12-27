@@ -548,8 +548,8 @@ function lowestReturnCard(hand, level) {
   return pool[0] || null;
 }
 
-function chooseReturnCard(hand, level) {
-  return pickSmartReturn(hand, level, canReturnTribute);
+function chooseReturnCard(hand, level, options = {}) {
+  return pickSmartReturn(hand, level, canReturnTribute, options);
 }
 
 function holdsBothRedJokers(hand) {

@@ -571,4 +571,101 @@ describe("http and ws session transport", () => {
     assert.equal(laterState.trick.plays[nextSeat]?.type, "pass");
     assert.equal(laterState.trick.plays[thirdSeat], null);
   });
+
+  it("persists host-only setBotDifficulty over HTTP /api/message and WebSocket", async () => {
+    const hostConn = await post("/api/connect", { name: "Host" });
+    const guestConn = await post("/api/connect", { name: "Guest" });
+    const hostToken = hostConn.body.token;
+    const guestToken = guestConn.body.token;
+
+    const hostCreate = await post(
+      "/api/message",
+      { message: { type: "create", name: "Host" } },
+      hostToken
+    );
+    assert.equal(hostCreate.status, 200);
+    const code = hostCreate.body.messages.find((m) => m.type === "state").state.code;
+    assert.equal(
+      hostCreate.body.messages.find((m) => m.type === "state").state.botDifficulty,
+      "medium"
+    );
+
+    const guestJoin = await post(
+      "/api/message",
+      { message: { type: "join", code, name: "Guest" } },
+      guestToken
+    );
+    assert.equal(guestJoin.status, 200);
+
+    // Guest cannot change difficulty over HTTP
+    const guestAttempt = await post(
+      "/api/message",
+      { message: { type: "setBotDifficulty", difficulty: "hard" } },
+      guestToken
+    );
+    assert.equal(guestAttempt.status, 200);
+    assert.equal(
+      guestAttempt.body.messages.find((m) => m.type === "error")?.message,
+      "Only the host can change bot difficulty."
+    );
+
+    // Host sets difficulty to "easy" over HTTP -> persisted & visible to guest via poll
+    const setEasy = await post(
+      "/api/message",
+      { message: { type: "setBotDifficulty", difficulty: "easy" } },
+      hostToken
+    );
+    assert.equal(
+      setEasy.body.messages.find((m) => m.type === "state").state.botDifficulty,
+      "easy"
+    );
+
+    const guestPoll = await poll(guestToken, 0);
+    assert.equal(
+      guestPoll.body.messages.find((m) => m.type === "state").state.botDifficulty,
+      "easy"
+    );
+
+    // Host updates difficulty to "hard" over WebSocket -> both host & guest see "hard"
+    const wsState = await new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
+      const timer = setTimeout(() => {
+        ws.close();
+        reject(new Error("Timed out waiting for WS setBotDifficulty"));
+      }, 4000);
+      ws.on("open", () => ws.send(JSON.stringify({ type: "auth", token: hostToken })));
+      ws.on("message", (raw) => {
+        const msg = JSON.parse(String(raw));
+        if (msg.type === "hello") {
+          ws.send(JSON.stringify({ type: "setBotDifficulty", difficulty: "hard" }));
+        } else if (msg.type === "state" && msg.state.botDifficulty === "hard") {
+          clearTimeout(timer);
+          ws.close();
+          resolve(msg.state);
+        }
+      });
+      ws.on("error", (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+    });
+    assert.equal(wsState.botDifficulty, "hard");
+
+    // Start match -> botDifficulty stays "hard" and further changes are rejected
+    const started = await post(
+      "/api/message",
+      { message: { type: "start", fillEmpty: true } },
+      hostToken
+    );
+    assert.equal(started.body.messages.find((m) => m.type === "state").state.botDifficulty, "hard");
+    const lateChange = await post(
+      "/api/message",
+      { message: { type: "setBotDifficulty", difficulty: "easy" } },
+      hostToken
+    );
+    assert.equal(
+      lateChange.body.messages.find((m) => m.type === "error")?.message,
+      "You can only change bot difficulty before a match starts."
+    );
+  });
 });

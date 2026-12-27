@@ -463,6 +463,7 @@ async function handleAction(meta, msg, { sourceWs = null, ip = "unknown" } = {})
 
   const actions = {
     switchTeam: (room) => engine.switchTeam(room, meta.playerId, cleanTeam(msg.team)),
+    setBotDifficulty: (room) => engine.setBotDifficulty(room, meta.playerId, msg.difficulty),
     start: (room) =>
       engine.startMatch(room, meta.playerId, { fillEmpty: msg.fillEmpty !== false }),
     play: (room) => {

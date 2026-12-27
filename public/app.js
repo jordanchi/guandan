@@ -727,7 +727,16 @@ function renderSeat(view, seat) {
     <div class="meta">${metaParts.join(" · ")}</div>`;
 }
 
+function tBotDifficulty(diff) {
+  if (diff === "easy") return t("botDiffEasy");
+  if (diff === "hard") return t("botDiffHard");
+  return t("botDiffMedium");
+}
+
 function renderLobbyTeams(view, container) {
+  const wrap = document.createElement("div");
+  wrap.className = "lobby-center-stack";
+
   const grid = document.createElement("div");
   grid.className = "lobby-teams";
   [0, 1].forEach((teamIdx) => {
@@ -783,7 +792,44 @@ function renderLobbyTeams(view, container) {
 
     grid.appendChild(card);
   });
-  container.appendChild(grid);
+  wrap.appendChild(grid);
+
+  const activeDiff = view.botDifficulty || "medium";
+  const diffBar = document.createElement("div");
+  diffBar.id = "lobby-bot-difficulty";
+  diffBar.className = "lobby-bot-skill";
+
+  const diffLabel = document.createElement("span");
+  diffLabel.className = "bot-skill-label";
+  diffLabel.textContent = t("botDifficultyLabel");
+  diffBar.appendChild(diffLabel);
+
+  if (view.isHost) {
+    const group = document.createElement("div");
+    group.className = "mode-toggle bot-skill-toggle";
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", t("botDifficultyLabel"));
+    ["easy", "medium", "hard"].forEach((diff) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "mode-btn";
+      btn.dataset.botDifficulty = diff;
+      btn.setAttribute("aria-pressed", String(activeDiff === diff));
+      btn.textContent = tBotDifficulty(diff);
+      btn.onclick = () => send({ type: "setBotDifficulty", difficulty: diff });
+      group.appendChild(btn);
+    });
+    diffBar.appendChild(group);
+  } else {
+    const pill = document.createElement("span");
+    pill.className = "bot-skill-readonly";
+    pill.dataset.botDifficultyValue = activeDiff;
+    pill.textContent = tBotDifficulty(activeDiff);
+    diffBar.appendChild(pill);
+  }
+
+  wrap.appendChild(diffBar);
+  container.appendChild(wrap);
 }
 
 function seatDisplayName(view, seat) {
