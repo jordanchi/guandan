@@ -88,7 +88,12 @@ input {
   color: white;
   padding: 0.75rem 0.9rem;
 }
-.join { grid-template-columns: 1fr auto; align-items: end; }
+.join { grid-template-columns: 1fr auto auto; align-items: stretch; }
+.join button {
+  padding: 0.7rem 1rem;
+  font-size: 0.95rem;
+  white-space: nowrap;
+}
 .row { display: flex; gap: 0.6rem; }
 .error { color: #ffb4a8; }
 .notice { color: var(--gold); }
@@ -152,6 +157,92 @@ details { margin-top: 1.2rem; color: #d7cbb3; }
   padding: 0.2rem 0.6rem;
   border-radius: 999px;
   background: rgba(255,255,255,0.08);
+}
+.pill[hidden] { display: none; }
+.spectator-count-pill {
+  background: rgba(148, 210, 189, 0.14);
+  border: 1px solid rgba(148, 210, 189, 0.4);
+  color: #cfece1;
+  font-size: 0.8rem;
+}
+.spectating-pill {
+  background: rgba(226, 182, 87, 0.22);
+  border: 1px solid rgba(226, 182, 87, 0.65);
+  color: #f4d88c;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+.status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.65rem 1rem 0.25rem;
+}
+.status-bar .status {
+  padding: 0;
+  flex: 1 1 auto;
+}
+.hand-layout-toggle[hidden] { display: none; }
+.hand-layout-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(6, 28, 21, 0.8);
+  border: 1px solid rgba(226, 182, 87, 0.35);
+  flex: 0 0 auto;
+}
+.hand-layout-btn {
+  padding: 0.26rem 0.68rem;
+  border-radius: 999px;
+  background: transparent;
+  color: #d7cbb3;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.hand-layout-btn[aria-pressed="true"] {
+  background: var(--gold);
+  color: #1f1907;
+}
+.spectator-bar[hidden] { display: none; }
+.spectator-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  margin: 0.35rem 1rem 0.45rem;
+  padding: 0.55rem 0.9rem;
+  border-radius: 14px;
+  background: rgba(8, 36, 28, 0.88);
+  border: 1px solid rgba(226, 182, 87, 0.45);
+  color: #ebe0c8;
+  font-size: 0.9rem;
+}
+.spectator-bar-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16rem 0.55rem;
+  border-radius: 999px;
+  background: rgba(226, 182, 87, 0.22);
+  border: 1px solid rgba(226, 182, 87, 0.65);
+  color: #f4d88c;
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.spectator-bar-text {
+  color: #d7cbb3;
+}
+.spectator-bar button {
+  padding: 0.42rem 0.85rem;
+  font-size: 0.85rem;
+}
+.actions[hidden],
+.hand[hidden] {
+  display: none;
 }
 .turn { background: rgba(226, 182, 87, 0.18); color: var(--gold); margin-left: 0; }
 .turn.your-turn {
@@ -517,6 +608,9 @@ details { margin-top: 1.2rem; color: #d7cbb3; }
 .card.joker {
   border: 0;
   padding: 0;
+}
+.card .joker-peek {
+  display: none;
 }
 .card .face {
   display: block;
@@ -1242,7 +1336,287 @@ body.mobile-mode .actions button[hidden] {
   display: none;
 }
 
+/* =========================================================================
+   Solitaire-style Stacked Hand Mode (Standard + Mobile)
+   ========================================================================= */
+.hand.stacked-mode {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 0.5rem 1rem 0.4rem;
+  min-height: 120px;
+  overflow: hidden;
+}
+.hand-stacks-tray {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  justify-content: safe center;
+  gap: 8px;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 6px 10px 8px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(226, 182, 87, 0.4) transparent;
+}
+.hand-stack {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: 0 0 auto;
+  border-radius: 10px;
+  padding: 2px;
+  transition: background 0.12s ease, box-shadow 0.12s ease;
+}
+.hand.stacked-mode .card {
+  width: 64px;
+  height: 94px;
+  flex: 0 0 auto;
+  padding: 3px 5px 5px;
+  border-radius: 8px;
+  box-shadow: 0 -1px 3px rgba(0, 0, 0, 0.18), 0 2px 0 #cfc3ae;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, outline-color 0.12s ease;
+}
+.hand.stacked-mode .hand-stack .card + .card {
+  margin-top: var(--stack-overlap, -70px);
+}
+.hand.stacked-mode .card.joker {
+  padding: 0;
+  border: 1px solid #d9d0c1;
+}
+.hand.stacked-mode .card .card-corner {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 3px;
+  width: 100%;
+  line-height: 1.05;
+}
+.hand.stacked-mode .card .rank {
+  font-size: 0.92rem;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+}
+.hand.stacked-mode .card .suit-mini {
+  display: inline-block;
+  font-size: 0.88rem;
+  line-height: 1;
+}
+.hand.stacked-mode .card > .suit {
+  align-self: flex-end;
+  font-size: 1.3rem;
+  line-height: 1;
+  opacity: 0.84;
+}
+.hand.stacked-mode .card.joker .joker-peek {
+  display: inline-flex;
+  align-items: center;
+  position: absolute;
+  top: 2px;
+  left: 4px;
+  z-index: 2;
+  font-size: 0.76rem;
+  font-weight: 800;
+  line-height: 1.1;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(255, 253, 248, 0.94);
+  color: var(--ink);
+  pointer-events: none;
+}
+.hand.stacked-mode .card.joker.red .joker-peek {
+  color: var(--red);
+}
+.hand.stacked-mode .card.selected {
+  transform: translateX(3px);
+  background: #fff6d6;
+  border-color: #c9ad5a;
+  outline: 2.5px solid #e2b657;
+  outline-offset: -1px;
+  box-shadow: inset 0 0 0 1.5px rgba(201, 173, 90, 0.72), 0 0 10px rgba(226, 182, 87, 0.55);
+}
+.hand.stacked-mode .card.joker.selected {
+  outline: 3px solid #e2b657;
+  box-shadow: 0 0 12px rgba(226, 182, 87, 0.72);
+}
+.hand.stacked-mode .card.tribute-eligible {
+  transform: none;
+  outline: 2.5px solid #c9ad5a;
+  outline-offset: -1px;
+  box-shadow: 0 0 8px rgba(201, 173, 90, 0.35), 0 2px 0 #cfc3ae;
+}
+.hand.stacked-mode .card.tribute-eligible.selected {
+  transform: translateX(3px);
+  outline: 3px solid #e2b657;
+  background: #fff6d6;
+}
+.hand.stacked-mode .card.held {
+  transform: scale(1.03);
+  outline: 2.5px solid var(--gold);
+  z-index: 5;
+}
+.hand-stack.stack-drop-target {
+  background: rgba(226, 182, 87, 0.16);
+  box-shadow: inset 0 0 0 1.5px rgba(226, 182, 87, 0.72);
+}
+.hand.stacked-mode .card.stack-drop-before::before,
+.hand.stacked-mode .card.stack-drop-after::after {
+  content: "";
+  position: absolute;
+  left: -3px;
+  right: -3px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--gold);
+  box-shadow: 0 0 10px rgba(226, 182, 87, 0.95);
+  pointer-events: none;
+  z-index: 12;
+}
+.hand.stacked-mode .card.stack-drop-before::before { top: -3px; }
+.hand.stacked-mode .card.stack-drop-after::after { bottom: -3px; }
+.hand-stack.stack-gap-before::before,
+.hand-stack.stack-gap-after::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 4px;
+  border-radius: 999px;
+  background: var(--gold);
+  box-shadow: 0 0 12px rgba(226, 182, 87, 0.95);
+  pointer-events: none;
+  z-index: 14;
+}
+.hand-stack.stack-gap-before::before { left: -6px; }
+.hand-stack.stack-gap-after::after { right: -6px; }
+
 /* Hide inline text log in Mobile mode (accessible in Menu drawer) */
 body.mobile-mode .log {
   display: none;
+}
+
+/* Mobile spectator & Solitaire stacked overrides */
+body.mobile-mode .lobby .join {
+  grid-template-columns: 1fr auto auto;
+  gap: 0.4rem;
+}
+body.mobile-mode .lobby .join button {
+  padding: 0.55rem 0.72rem;
+  font-size: 0.88rem;
+  white-space: nowrap;
+}
+body.mobile-mode #spectator-count {
+  margin-left: 4px;
+  padding: 0.1rem 0.36rem;
+  font-size: 0.66rem;
+  white-space: nowrap;
+}
+body.mobile-mode #spectating-badge {
+  display: none;
+}
+body.mobile-mode .status-bar {
+  flex: 0 0 auto;
+  padding: 0.22rem 0.65rem 0.1rem;
+  gap: 0.45rem;
+}
+body.mobile-mode .status-bar .status {
+  padding: 0;
+  font-size: 0.8rem;
+  text-align: left;
+  justify-content: flex-start;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body.mobile-mode .hand-layout-btn {
+  padding: 0.18rem 0.5rem;
+  font-size: 0.72rem;
+}
+body.mobile-mode .spectator-bar {
+  flex: 0 0 auto;
+  margin: 0.25rem 0.65rem calc(8px + env(safe-area-inset-bottom, 0px));
+  padding: 0.42rem 0.65rem;
+  gap: 0.5rem;
+  font-size: 0.78rem;
+  justify-content: space-between;
+}
+body.mobile-mode .spectator-bar-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body.mobile-mode .spectator-bar button {
+  padding: 0.36rem 0.68rem;
+  font-size: 0.76rem;
+  white-space: nowrap;
+}
+body.mobile-mode .hand.stacked-mode {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding: 4px 6px 2px;
+  min-height: 82px;
+  max-height: 168px;
+  width: 100%;
+  overflow: hidden;
+}
+body.mobile-mode .hand.stacked-mode .hand-stacks-tray {
+  width: 100%;
+  gap: 5px;
+  padding: 3px 6px 4px;
+  max-height: 162px;
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
+}
+body.mobile-mode .hand.stacked-mode .card {
+  width: 48px;
+  height: 70px;
+  flex: 0 0 auto;
+  margin-left: 0;
+  padding: 2px 4px 3px;
+  touch-action: pan-x;
+  box-shadow: 0 -1px 2px rgba(0, 0, 0, 0.22), 0 2px 0 #cfc3ae;
+}
+body.mobile-mode .hand.stacked-mode .card.joker {
+  padding: 0;
+}
+body.mobile-mode .hand.stacked-mode .card .card-corner {
+  flex-direction: row;
+  align-items: center;
+  width: 100%;
+  gap: 2px;
+}
+body.mobile-mode .hand.stacked-mode .card .rank {
+  font-size: 0.8rem;
+}
+body.mobile-mode .hand.stacked-mode .card .suit-mini {
+  font-size: 0.78rem;
+  margin-top: 0;
+}
+body.mobile-mode .hand.stacked-mode .card > .suit {
+  font-size: 1.05rem;
+}
+body.mobile-mode .hand.stacked-mode .card.joker .joker-peek {
+  font-size: 0.66rem;
+  padding: 0 3px;
+  top: 2px;
+  left: 3px;
+}
+body.mobile-mode .hand.stacked-mode .card.selected {
+  transform: translateX(2px);
+}
+body.mobile-mode .hand.stacked-mode .card.tribute-eligible {
+  transform: none;
+}
+body.mobile-mode .hand.stacked-mode .card.tribute-eligible.selected {
+  transform: translateX(2px);
 }

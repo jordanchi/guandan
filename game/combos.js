@@ -255,7 +255,6 @@ function tubePlays(cards, level) {
   const plays = [];
   for (const window of TUBE_WINDOWS) {
     const ranks = window.map((seq) => (seq === 1 ? 14 : seq));
-    if (ranks.includes(level)) continue;
     const groups = ranks.map((rank) => ({ rank, count: 2 }));
     if (canFillGroups(cards, level, groups)) {
       plays.push(combo("tube", sequenceStrength(window), { size: 6, window }));
@@ -269,7 +268,6 @@ function platePlays(cards, level) {
   const plays = [];
   for (const window of PLATE_WINDOWS) {
     const ranks = window.map((seq) => (seq === 1 ? 14 : seq));
-    if (ranks.includes(level)) continue;
     const groups = ranks.map((rank) => ({ rank, count: 3 }));
     if (canFillGroups(cards, level, groups)) {
       plays.push(combo("plate", sequenceStrength(window), { size: 6, window }));
@@ -432,7 +430,6 @@ function generateCandidates(hand, level) {
   // Tubes and plates
   for (const window of TUBE_WINDOWS) {
     const ranks = window.map((seq) => (seq === 1 ? 14 : seq));
-    if (ranks.includes(level)) continue;
     const used = new Set();
     const picked = [];
     let ok = true;
@@ -449,7 +446,6 @@ function generateCandidates(hand, level) {
   }
   for (const window of PLATE_WINDOWS) {
     const ranks = window.map((seq) => (seq === 1 ? 14 : seq));
-    if (ranks.includes(level)) continue;
     const used = new Set();
     const picked = [];
     let ok = true;

@@ -22,8 +22,9 @@ function jokerFigure(ink) {
 
 function jokerFaceHtml(card) {
   const ink = card.red ? "#c41230" : "#1c1a17";
+  const peekLabel = card.red ? "★ RJ" : "★ BJ";
   const star = `<g fill="${ink}" font-family="Georgia, 'Times New Roman', serif" font-weight="700" text-anchor="middle"><text x="11.5" y="15" font-size="13">★</text></g>`;
-  return `<svg class="face" viewBox="0 0 70 100" aria-hidden="true">
+  return `<span class="joker-peek" aria-hidden="true">${peekLabel}</span><svg class="face" viewBox="0 0 70 100" aria-hidden="true">
     <rect x="1.2" y="1.2" width="67.6" height="97.6" rx="6" fill="var(--card-face, #fffdf8)" stroke="#d9d0c1" stroke-width="1.4"/>
     <g fill="${ink}">
       ${jokerFigure(ink)}

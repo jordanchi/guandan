@@ -378,9 +378,9 @@ describe("http and ws session transport", () => {
     await post("/api/message", { message: { type: "join", code, name: "Dan", seat: 3 } }, tokens[3]);
     await post("/api/message", { message: { type: "start", fillEmpty: false } }, tokens[0]);
 
-    // Seat 1 dumps bombs & high cards while Seat 2 keeps its full 27-card hand,
-    // guaranteeing Seat 0 quickly gets a lead that Seat 1 cannot beat and Seat 2 can beat.
-    for (let step = 0; step < 120; step++) {
+    // Seat 1 sheds down to 1..3 cards while Seat 0 keeps multi-card combos so Seat 0 leads
+    // a combo larger than Seat 1's hand (<4 cards) -> publicly obvious zero-info auto-skip!
+    for (let step = 0; step < 260; step++) {
       const polls = await Promise.all(tokens.map((tok) => poll(tok, 0)));
       const views = polls.map((p) => p.body.messages.find((m) => m.type === "state").state);
       const cur = views[0];
@@ -390,14 +390,22 @@ describe("http and ws session transport", () => {
       const thirdSeat = (turn + 2) % 4;
       const level = cur.handLevel;
 
-      if (!cur.trick.current && views[nextSeat].hand.length > 0 && views[thirdSeat].hand.length > 0) {
+      if (
+        !cur.trick.current &&
+        views[nextSeat].hand.length > 0 &&
+        views[nextSeat].hand.length < 4 &&
+        views[thirdSeat].hand.length >= 4
+      ) {
         const candidates = generateCandidates(views[turn].hand, level);
         for (const cards of candidates) {
           if (cards.length === views[turn].hand.length) continue;
           const play = chooseInterpretation(cards, level, null);
           if (!play) continue;
-          if (hasAnyLegalPlay(views[nextSeat].hand, level, play)) continue;
-          if (requireThirdPlayable && !hasAnyLegalPlay(views[thirdSeat].hand, level, play)) continue;
+          const triggersZeroInfoSkip =
+            play.type === "jokerBomb" ||
+            (views[nextSeat].hand.length < 4 && views[nextSeat].hand.length < play.size);
+          if (!triggersZeroInfoSkip) continue;
+          if (requireThirdPlayable && play.type === "jokerBomb") continue;
           return {
             code,
             tokens,
@@ -413,33 +421,47 @@ describe("http and ws session transport", () => {
       const myHand = views[turn].hand;
       const cands = generateCandidates(myHand, level);
       if (turn === 1) {
-        // Target seat dumps bombs first; once bomb-free, leads low single so Seat 0 takes the lead
-        const bomb = cands.find((cards) => {
-          const p = chooseInterpretation(cards, level, cur.trick.current);
-          return p && (p.type === "bomb" || p.type === "straightFlush" || p.type === "jokerBomb");
-        });
-        if (bomb && bomb.length < myHand.length) {
+        // Seat 1 sheds down to 1 or 2 cards (never finishes!)
+        if (!cur.trick.current) {
+          const best = cands
+            .filter((cards) => myHand.length - cards.length >= 1)
+            .sort((a, b) => b.length - a.length)[0];
+          if (best && myHand.length > 2) {
+            await post(
+              "/api/message",
+              { message: { type: "play", cardIds: best.map((c) => c.id) } },
+              tokens[turn]
+            );
+            continue;
+          }
+          // Play lowest single so Seat 0 can easily beat it and take the lead
           await post(
             "/api/message",
-            { message: { type: "play", cardIds: bomb.map((c) => c.id) } },
+            { message: { type: "play", cardIds: [myHand[myHand.length - 1].id] } },
             tokens[turn]
           );
-        } else if (!cur.trick.current) {
+          continue;
+        }
+        const beat = cands.find((cards) => {
+          if (myHand.length - cards.length < 1) return false;
+          return Boolean(chooseInterpretation(cards, level, cur.trick.current));
+        });
+        if (beat && myHand.length > 2) {
           await post(
             "/api/message",
-            { message: { type: "play", cardIds: [myHand[0].id] } },
+            { message: { type: "play", cardIds: beat.map((c) => c.id) } },
             tokens[turn]
           );
         } else {
           await post("/api/message", { message: { type: "pass" } }, tokens[turn]);
         }
-      } else if (turn === 0 && cur.trick.current) {
-        // Seat 0 takes the lead with its lowest non-bomb beating play when possible
+      } else if (turn === 0 && views[1].hand.length < 4 && cur.trick.current) {
+        // Seat 0 takes the lead with a beating card once Seat 1 has < 4 cards
         const beat = cands.find((cards) => {
-          const p = chooseInterpretation(cards, level, cur.trick.current);
-          return p && p.type !== "bomb" && p.type !== "straightFlush" && p.type !== "jokerBomb";
+          if (cards.length >= myHand.length) return false;
+          return Boolean(chooseInterpretation(cards, level, cur.trick.current));
         });
-        if (beat && beat.length < myHand.length) {
+        if (beat) {
           await post(
             "/api/message",
             { message: { type: "play", cardIds: beat.map((c) => c.id) } },
@@ -449,16 +471,18 @@ describe("http and ws session transport", () => {
           await post("/api/message", { message: { type: "pass" } }, tokens[turn]);
         }
       } else if (!cur.trick.current) {
+        // Lead lowest single so Seat 1 can easily beat it and shed down to < 4 cards
+        const lowSingle = myHand[myHand.length - 1];
         await post(
           "/api/message",
-          { message: { type: "play", cardIds: [myHand[0].id] } },
+          { message: { type: "play", cardIds: [lowSingle.id] } },
           tokens[turn]
         );
       } else {
         await post("/api/message", { message: { type: "pass" } }, tokens[turn]);
       }
     }
-    throw new Error("Could not reach an unplayable-turn state within 120 steps");
+    throw new Error("Could not reach a zero-info auto-skip turn state within 260 steps");
   }
 
   it("auto-skips an unplayable human turn over HTTP /api/poll while keeping hand info private", async () => {
@@ -667,5 +691,155 @@ describe("http and ws session transport", () => {
       lateChange.body.messages.find((m) => m.type === "error")?.message,
       "You can only change bot difficulty before a match starts."
     );
+  });
+
+  it("never auto-skips a human with >= 4 cards over HTTP /api/poll even when they have no bomb or beating play", async () => {
+    const players = await Promise.all([
+      post("/api/connect", { name: "Ada" }),
+      post("/api/connect", { name: "Bob" }),
+      post("/api/connect", { name: "Cara" }),
+      post("/api/connect", { name: "Dan" }),
+    ]);
+    const tokens = players.map((p) => p.body.token);
+    const created = await post(
+      "/api/message",
+      { message: { type: "create", name: "Ada", team: 0 } },
+      tokens[0]
+    );
+    const code = created.body.messages[0].state.code;
+    await post("/api/message", { message: { type: "join", code, name: "Bob", seat: 1 } }, tokens[1]);
+    await post("/api/message", { message: { type: "join", code, name: "Cara", seat: 2 } }, tokens[2]);
+    await post("/api/message", { message: { type: "join", code, name: "Dan", seat: 3 } }, tokens[3]);
+    const started = await post(
+      "/api/message",
+      { message: { type: "start", fillEmpty: false } },
+      tokens[0]
+    );
+    const st = started.body.messages.find((m) => m.type === "state").state;
+    const leader = st.turn;
+    const nextSeat = (leader + 1) % 4;
+
+    const leaderPoll = await poll(tokens[leader], 0);
+    const leaderView = leaderPoll.body.messages.find((m) => m.type === "state").state;
+    const playRes = await post(
+      "/api/message",
+      { message: { type: "play", cardIds: [leaderView.hand[0].id] } },
+      tokens[leader]
+    );
+    assert.equal(playRes.status, 200);
+
+    await new Promise((r) => setTimeout(r, 420));
+    const afterWait = await poll(tokens[nextSeat], 0);
+    const nextState = afterWait.body.messages.find((m) => m.type === "state").state;
+    assert.equal(nextState.turn, nextSeat);
+    assert.equal(nextState.noPlayableMove, false);
+    assert.equal(nextState.autoSkipped, null);
+  });
+
+  it("supports Spectator mode via same room code across HTTP /api/poll, WebSocket, full 4-player rooms, and clean Leave", async () => {
+    const players = await Promise.all([
+      post("/api/connect", { name: "Ada" }),
+      post("/api/connect", { name: "Bob" }),
+      post("/api/connect", { name: "Cara" }),
+      post("/api/connect", { name: "Dan" }),
+      post("/api/connect", { name: "Eve" }),
+    ]);
+    const [t0, t1, t2, t3, tSpec] = players.map((p) => p.body.token);
+
+    const created = await post(
+      "/api/message",
+      { message: { type: "create", name: "Ada", team: 0 } },
+      t0
+    );
+    const code = created.body.messages[0].state.code;
+    await post("/api/message", { message: { type: "join", code, name: "Bob", seat: 1 } }, t1);
+    await post("/api/message", { message: { type: "join", code, name: "Cara", seat: 2 } }, t2);
+    await post("/api/message", { message: { type: "join", code, name: "Dan", seat: 3 } }, t3);
+    const started = await post(
+      "/api/message",
+      { message: { type: "start", fillEmpty: false } },
+      t0
+    );
+    const leader = started.body.messages.find((m) => m.type === "state").state.turn;
+
+    // 5th user joins the full, active 4-player room as a spectator using the exact same room code
+    const specJoin = await post(
+      "/api/message",
+      { message: { type: "spectate", code, name: "Eve" } },
+      tSpec
+    );
+    assert.equal(specJoin.status, 200);
+    const specState = specJoin.body.messages.find((m) => m.type === "state")?.state;
+    assert.ok(specState);
+    assert.equal(specState.code, code);
+    assert.equal(specState.phase, "playing");
+    assert.equal(specState.isSpectator, true);
+    assert.equal(specState.mySeat, null);
+    assert.equal(specState.you, null);
+    assert.equal(specState.isHost, false);
+    assert.deepEqual(specState.hand, []);
+    assert.equal(specState.spectatorCount, 1);
+
+    // HTTP /api/poll keeps the spectator attached and delivers updated state
+    const specPoll = await poll(tSpec, 0);
+    assert.equal(specPoll.status, 200);
+    const polledSpec = specPoll.body.messages.find((m) => m.type === "state")?.state;
+    assert.ok(polledSpec);
+    assert.equal(polledSpec.isSpectator, true);
+    assert.deepEqual(polledSpec.hand, []);
+
+    // Spectator cannot play, pass, or end the game
+    const playAttempt = await post(
+      "/api/message",
+      { message: { type: "play", cardIds: ["fake"] } },
+      tSpec
+    );
+    assert.equal(playAttempt.body.messages[0].type, "error");
+    const passAttempt = await post("/api/message", { message: { type: "pass" } }, tSpec);
+    assert.equal(passAttempt.body.messages[0].type, "error");
+    const endAttempt = await post("/api/message", { message: { type: "endGame" } }, tSpec);
+    assert.equal(endAttempt.body.messages[0].type, "error");
+
+    // WebSocket spectator receives live play updates with hand: []
+    const leaderView = (await poll([t0, t1, t2, t3][leader], 0)).body.messages.find(
+      (m) => m.type === "state"
+    ).state;
+    const wsUpdate = await new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
+      const timer = setTimeout(() => {
+        ws.close();
+        reject(new Error("Timed out waiting for WS spectator broadcast"));
+      }, 4000);
+      ws.on("open", () => ws.send(JSON.stringify({ type: "auth", token: tSpec })));
+      ws.on("message", async (raw) => {
+        const msg = JSON.parse(String(raw));
+        if (msg.type === "hello") {
+          await post(
+            "/api/message",
+            { message: { type: "play", cardIds: [leaderView.hand[leaderView.hand.length - 1].id] } },
+            [t0, t1, t2, t3][leader]
+          );
+        } else if (msg.type === "state" && msg.state.trick?.current) {
+          clearTimeout(timer);
+          ws.close();
+          resolve(msg.state);
+        }
+      });
+      ws.on("error", (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+    });
+    assert.equal(wsUpdate.isSpectator, true);
+    assert.deepEqual(wsUpdate.hand, []);
+    assert.equal(wsUpdate.turn, (leader + 1) % 4);
+
+    // Spectator leaves cleanly without affecting any seated player or host
+    const leftRes = await post("/api/message", { message: { type: "leaveGame" } }, tSpec);
+    assert.equal(leftRes.body.messages[0].type, "left");
+    const hostAfter = (await poll(t0, 0)).body.messages.find((m) => m.type === "state").state;
+    assert.equal(hostAfter.phase, "playing");
+    assert.equal(hostAfter.spectatorCount, 0);
+    assert.equal(hostAfter.seats.every((s) => s.name && !s.bot), true);
   });
 });

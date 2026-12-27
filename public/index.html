@@ -35,6 +35,7 @@
         <div class="join">
           <input id="code" maxlength="4" placeholder="CODE" />
           <button id="join">Join table</button>
+          <button id="watch" type="button" class="secondary">Watch</button>
         </div>
         <p id="lobby-notice" class="notice" hidden></p>
         <p id="lobby-error" class="error" hidden></p>
@@ -52,6 +53,8 @@
           <div class="topbar-brand">
             <strong id="table-brand">Guandan</strong>
             <span id="room-code" class="pill"></span>
+            <span id="spectator-count" class="pill spectator-count-pill" hidden></span>
+            <span id="spectating-badge" class="pill spectating-pill" hidden>Spectating</span>
           </div>
           <div class="levels">
             <span class="team-score t1"><span class="team-dot" aria-hidden="true"></span><span id="lbl-team-1" class="team-name-label">Red</span> <b id="lvl-t1">2</b></span>
@@ -83,7 +86,18 @@
           <div id="seat-s" class="seat south"></div>
         </div>
 
-        <div id="status" class="status"></div>
+        <div class="status-bar">
+          <div id="status" class="status"></div>
+          <div id="hand-layout-toggle" class="hand-layout-toggle" role="group" aria-label="Hand layout" hidden>
+            <button type="button" class="hand-layout-btn" data-hand-layout="row" aria-pressed="true">Row</button>
+            <button type="button" class="hand-layout-btn" data-hand-layout="stacked" aria-pressed="false">Stacked</button>
+          </div>
+        </div>
+        <div id="spectator-bar" class="spectator-bar" hidden>
+          <span id="spectator-bar-badge" class="spectator-bar-badge">Spectating</span>
+          <span id="spectator-bar-text" class="spectator-bar-text"></span>
+          <button id="spectator-leave-btn" type="button" class="secondary">Leave game</button>
+        </div>
         <div id="autoskip-notice" class="autoskip-notice" hidden role="status" aria-live="polite"></div>
         <p id="table-error" class="error table-error" hidden></p>
         <div id="hand" class="hand"></div>
@@ -111,6 +125,13 @@
                 <button type="button" class="mode-btn" data-ui-mode="mobile" aria-pressed="false">Mobile</button>
               </div>
             </div>
+            <div class="mobile-drawer-row" id="drawer-hand-layout-row">
+              <span id="lbl-drawer-hand-layout" class="drawer-row-label">Cards</span>
+              <div id="hand-layout-toggle-drawer" class="mode-toggle" role="group" aria-label="Hand layout">
+                <button type="button" class="mode-btn hand-layout-btn" data-hand-layout="row" aria-pressed="true">Row</button>
+                <button type="button" class="mode-btn hand-layout-btn" data-hand-layout="stacked" aria-pressed="false">Stacked</button>
+              </div>
+            </div>
             <div class="mobile-drawer-row">
               <label for="drawer-lang-select" id="lbl-drawer-lang" class="drawer-row-label">Language</label>
               <select id="drawer-lang-select" class="lang-select" aria-label="Language"></select>
@@ -133,6 +154,7 @@
     </div>
     <script src="/i18n.js"></script>
     <script src="/card-face.js"></script>
+    <script src="/hand-stacks.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

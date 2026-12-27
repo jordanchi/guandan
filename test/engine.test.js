@@ -699,7 +699,7 @@ describe("match engine", () => {
     }
   });
 
-  it("detects unplayable human turns privately, auto-passes cleanly, and preserves Jie Feng handoff", () => {
+  it("only auto-skips on publicly obvious zero-info situations (<4 cards & fewer than current, or 4-joker bomb) and preserves Jie Feng", () => {
     const room = engine.createRoom("SKIP");
     engine.sit(room, { id: "p0", name: "Ada" }, 0);
     engine.sit(room, { id: "p1", name: "Bob" }, 1);
@@ -707,11 +707,116 @@ describe("match engine", () => {
     engine.sit(room, { id: "p3", name: "Dan" }, 3);
     engine.startMatch(room, "p0", { fillEmpty: false });
 
+    // Case A: NEVER auto-skip when hand.length >= 4 even without a bomb or beating card (no hand-info leak!)
     room.handLevel = 2;
     room.turn = 0;
     room.trick = { current: null, leader: 0, passesInRow: 0, plays: [] };
     room.hands = [
-      [{ id: "ada-rj", suit: "J", rank: "RJ", deck: 0 }],
+      [
+        { id: "a-3s", suit: "S", rank: 3, deck: 0 },
+        { id: "a-4d", suit: "D", rank: 4, deck: 0 },
+        { id: "a-5c", suit: "C", rank: 5, deck: 0 },
+        { id: "a-6s", suit: "S", rank: 6, deck: 0 },
+        { id: "a-7h", suit: "H", rank: 7, deck: 0 },
+        { id: "a-rj", suit: "J", rank: "RJ", deck: 0 },
+      ],
+      // Bob has 4 non-bomb cards vs 5-card straight -> must NOT auto-skip (4 >= 4)!
+      [
+        { id: "b-3c", suit: "C", rank: 3, deck: 0 },
+        { id: "b-5d", suit: "D", rank: 5, deck: 0 },
+        { id: "b-8s", suit: "S", rank: 8, deck: 0 },
+        { id: "b-9h", suit: "H", rank: 9, deck: 0 },
+      ],
+      // Cara has 2 cards vs a pair later -> must NOT auto-skip (2 >= 2)
+      [
+        { id: "c-4s", suit: "S", rank: 4, deck: 0 },
+        { id: "c-6d", suit: "D", rank: 6, deck: 0 },
+      ],
+      // Dan has 18 cards with no bomb/joker against Single 2 -> must NOT auto-skip!
+      Array.from({ length: 18 }, (_, i) => ({
+        id: `d-${i}`,
+        suit: ["S", "D", "C", "H"][i % 4],
+        rank: 3 + (i % 10),
+        deck: i >= 10 ? 1 : 0,
+      })),
+    ];
+
+    assert.equal(engine.isUnplayableHumanTurn(room), false);
+    assert.equal(engine.playCards(room, 0, ["a-3s", "a-4d", "a-5c", "a-6s", "a-7h"]).ok, true);
+    assert.equal(room.turn, 1);
+    // Bob has 4 cards vs 5-card straight -> NEVER auto-skip!
+    assert.equal(engine.isUnplayableHumanTurn(room), false);
+    assert.equal(engine.viewFor(room, "p1").noPlayableMove, false);
+    assert.equal(engine.autoPassTurn(room), false);
+
+    // Bob passes manually -> Cara has 2 cards vs 5-card straight -> 2 < 5 && 2 < 4 -> AUTO-SKIPS!
+    assert.equal(engine.passTurn(room, 1).ok, true);
+    assert.equal(room.turn, 2);
+    assert.equal(engine.isUnplayableHumanTurn(room), true);
+    assert.equal(engine.viewFor(room, "p2").noPlayableMove, true);
+    assert.equal(engine.viewFor(room, "p0").noPlayableMove, false);
+
+    // Case B: 2 cards vs pair (size 2) -> NEVER auto-skip (could hold a higher pair!)
+    room.turn = 0;
+    room.trick = { current: null, leader: 0, passesInRow: 0, plays: [] };
+    room.hands = [
+      [
+        { id: "p-as1", suit: "S", rank: 14, deck: 0 },
+        { id: "p-ad1", suit: "D", rank: 14, deck: 0 },
+        { id: "p-3c", suit: "C", rank: 3, deck: 0 },
+      ],
+      [
+        { id: "b-3s", suit: "S", rank: 3, deck: 0 },
+        { id: "b-4d", suit: "D", rank: 4, deck: 0 },
+      ],
+      [
+        { id: "c-5s", suit: "S", rank: 5, deck: 0 },
+        { id: "c-6d", suit: "D", rank: 6, deck: 0 },
+      ],
+      [
+        { id: "d-7s", suit: "S", rank: 7, deck: 0 },
+        { id: "d-8d", suit: "D", rank: 8, deck: 0 },
+      ],
+    ];
+    assert.equal(engine.playCards(room, 0, ["p-as1", "p-ad1"]).ok, true);
+    assert.equal(room.turn, 1);
+    assert.equal(engine.isUnplayableHumanTurn(room), false);
+
+    // Case C: 4-joker bomb (jokerBomb) ALWAYS auto-skips regardless of hand size!
+    room.turn = 0;
+    room.trick = { current: null, leader: 0, passesInRow: 0, plays: [] };
+    room.hands = [
+      [
+        { id: "j1", suit: "J", rank: "BJ", deck: 0 },
+        { id: "j2", suit: "J", rank: "BJ", deck: 1 },
+        { id: "j3", suit: "J", rank: "RJ", deck: 0 },
+        { id: "j4", suit: "J", rank: "RJ", deck: 1 },
+        { id: "a-k", suit: "S", rank: 13, deck: 0 },
+      ],
+      [
+        { id: "b1", suit: "S", rank: 9, deck: 0 },
+        { id: "b2", suit: "D", rank: 9, deck: 0 },
+        { id: "b3", suit: "C", rank: 9, deck: 0 },
+        { id: "b4", suit: "H", rank: 9, deck: 0 },
+        { id: "b5", suit: "S", rank: 10, deck: 0 },
+      ],
+      [{ id: "c1", suit: "S", rank: 6, deck: 0 }],
+      [{ id: "d1", suit: "S", rank: 7, deck: 0 }],
+    ];
+    assert.equal(engine.playCards(room, 0, ["j1", "j2", "j3", "j4"]).ok, true);
+    assert.equal(room.turn, 1);
+    assert.equal(engine.isUnplayableHumanTurn(room), true);
+
+    // Case D: 2 cards vs triple (size 3) -> auto-skips cleanly AND preserves Jie Feng handoff
+    room.turn = 0;
+    room.finishOrder = [];
+    room.trick = { current: null, leader: 0, passesInRow: 0, plays: [] };
+    room.hands = [
+      [
+        { id: "t1", suit: "S", rank: 9, deck: 0 },
+        { id: "t2", suit: "D", rank: 9, deck: 0 },
+        { id: "t3", suit: "C", rank: 9, deck: 0 },
+      ],
       [
         { id: "bob-3s", suit: "S", rank: 3, deck: 0 },
         { id: "bob-4d", suit: "D", rank: 4, deck: 0 },
@@ -725,27 +830,17 @@ describe("match engine", () => {
         { id: "dan-9d", suit: "D", rank: 9, deck: 0 },
       ],
     ];
-
-    // Leading a fresh trick is NEVER flagged as unplayable
-    assert.equal(engine.isUnplayableHumanTurn(room), false);
-    assert.equal(engine.viewFor(room, "p0").noPlayableMove, false);
-
-    // Ada plays her last card (Red Joker) and finishes -> Bob (seat 1) cannot beat RJ
-    assert.equal(engine.playCards(room, 0, ["ada-rj"]).ok, true);
+    assert.equal(engine.playCards(room, 0, ["t1", "t2", "t3"]).ok, true);
     assert.equal(room.turn, 1);
     assert.equal(engine.isUnplayableHumanTurn(room), true);
-
-    // Privacy: ONLY Bob sees noPlayableMove: true; opponents/partner see false
     assert.equal(engine.viewFor(room, "p1").noPlayableMove, true);
     assert.equal(engine.viewFor(room, "p0").noPlayableMove, false);
     assert.equal(engine.viewFor(room, "p2").noPlayableMove, false);
     assert.equal(engine.viewFor(room, "p3").noPlayableMove, false);
 
-    // Auto-pass Bob -> turn moves to Cara (seat 2), who also cannot beat RJ
     assert.equal(engine.autoPassTurn(room), true);
     assert.equal(room.turn, 2);
 
-    // Privacy: ONLY Bob sees autoSkipped & autoPassed log; others see null & normal passed log
     const bobView = engine.viewFor(room, "p1");
     const adaView = engine.viewFor(room, "p0");
     assert.ok(bobView.autoSkipped);
@@ -755,17 +850,145 @@ describe("match engine", () => {
     assert.equal(adaView.log[adaView.log.length - 1].key, "passed");
     assert.equal("privateAutoSkipSeat" in adaView.log[adaView.log.length - 1], false);
 
-    // Manual pass by Cara during delay -> autoPassTurn won't double-pass Cara
     assert.equal(engine.passTurn(room, 2).ok, true);
     assert.equal(room.turn, 3);
 
-    // Auto-pass Dan -> completes trick -> Jie Feng hands lead to Ada's partner Cara (seat 2)
     assert.equal(engine.autoPassTurn(room), true);
     assert.equal(room.trick.current, null);
     assert.equal(room.turn, 2);
     assert.equal(engine.isUnplayableHumanTurn(room), false);
-    // Calling autoPassTurn again on a fresh lead is a safe no-op
     assert.equal(engine.autoPassTurn(room), false);
+  });
+
+  it("supports Spectator mode across all phases with strict hand privacy, lobby team join, and clean Leave", () => {
+    const room = engine.createRoom("SPEC");
+    engine.sit(room, { id: "p0", name: "Ada" }, 0);
+    engine.sit(room, { id: "p1", name: "Bob" }, 1);
+
+    // Join as spectator in lobby
+    assert.equal(engine.spectate(room, { id: "s1", name: "Watcher 1" }).spectator, true);
+    assert.equal(engine.isSpectator(room, "s1"), true);
+    assert.equal(engine.isParticipant(room, "s1"), true);
+    const lobbySpecView = engine.viewFor(room, "s1");
+    assert.equal(lobbySpecView.isSpectator, true);
+    assert.equal(lobbySpecView.mySeat, null);
+    assert.equal(lobbySpecView.you, null);
+    assert.equal(lobbySpecView.isHost, false);
+    assert.deepEqual(lobbySpecView.hand, []);
+    assert.equal(lobbySpecView.spectatorCount, 1);
+    assert.equal(engine.viewFor(room, "p0").spectatorCount, 1);
+
+    // Spectator in lobby can optionally take an open seat on Blue via switchTeam
+    assert.equal(engine.switchTeam(room, "s1", 1).ok, true);
+    assert.equal(engine.isSpectator(room, "s1"), false);
+    assert.equal(engine.findPlayerSeat(room, "s1"), 3);
+    assert.equal(engine.viewFor(room, "s1").spectatorCount, 0);
+
+    // Fill all 4 seats and start match -> new spectator can STILL join mid-game!
+    engine.sit(room, { id: "p2", name: "Cara" }, 2);
+    assert.equal(engine.startMatch(room, "p0", { fillEmpty: false }).ok, true);
+    assert.equal(engine.spectate(room, { id: "s2", name: "Watcher 2" }).spectator, true);
+    const liveView = engine.viewFor(room, "s2");
+    assert.equal(liveView.phase, "playing");
+    assert.equal(liveView.isSpectator, true);
+    assert.equal(liveView.mySeat, null);
+    assert.deepEqual(liveView.hand, []);
+    assert.equal(liveView.spectatorCount, 1);
+    // Low-card privacy: all 4 seats have 27 cards -> counts hidden (null)
+    for (const s of liveView.seats) assert.equal(s.count, null);
+
+    // Spectators cannot start, change difficulty, end game, or play
+    assert.ok(engine.setBotDifficulty(room, "s2", "hard").error);
+    assert.ok(engine.endGame(room, "s2").error);
+    assert.ok(engine.nextHand(room, "s2").error);
+    assert.ok(engine.switchTeam(room, "s2", 0).error);
+
+    // Spectator leaving does not touch any player seat, bots, or host
+    const left = engine.leaveGame(room, "s2");
+    assert.equal(left.ok, true);
+    assert.equal(left.spectator, true);
+    assert.equal(left.roomEnded, false);
+    assert.equal(room.phase, "playing");
+    assert.equal(room.hostId, "p0");
+    assert.equal(room.seats.every((s) => s && !s.bot), true);
+    assert.equal(engine.viewFor(room, "p0").spectatorCount, 0);
+  });
+
+  it("supports Solitaire stacked hand layout grouping, custom column drag/split, persistence, and all-5-language strings", () => {
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const HandStacks = require("../public/hand-stacks");
+    const i18n = require("../public/i18n");
+
+    // Initial grouping by rank (RJ, BJ, level, A..2)
+    const hand = [
+      { id: "rj1", rank: "RJ", suit: "J" },
+      { id: "bj1", rank: "BJ", suit: "J" },
+      { id: "5h", rank: 5, suit: "H" },
+      { id: "5s", rank: 5, suit: "S" },
+      { id: "as", rank: 14, suit: "S" },
+      { id: "ad", rank: 14, suit: "D" },
+      { id: "9s", rank: 9, suit: "S" },
+      { id: "8d", rank: 8, suit: "D" },
+      { id: "7c", rank: 7, suit: "C" },
+      { id: "6s", rank: 6, suit: "S" },
+    ];
+    let stacks = HandStacks.initDefaultStacks(hand, 5);
+    assert.deepEqual(stacks, [["rj1"], ["bj1"], ["5h", "5s"], ["as", "ad"], ["9s"], ["8d"], ["7c"], ["6s"]]);
+
+    // Drag cards into a custom straight column (5s + 6s + 7c + 8d + 9s)
+    stacks = HandStacks.moveCardInStacks(stacks, "6s", { kind: "column", colIndex: 4, rowIndex: 1 });
+    stacks = HandStacks.moveCardInStacks(stacks, "7c", { kind: "column", colIndex: 4, rowIndex: 1 });
+    stacks = HandStacks.moveCardInStacks(stacks, "8d", { kind: "column", colIndex: 4, rowIndex: 1 });
+    stacks = HandStacks.moveCardInStacks(stacks, "5s", { kind: "column", colIndex: 4, rowIndex: 4 });
+    assert.deepEqual(stacks[4], ["9s", "8d", "7c", "6s", "5s"]);
+
+    // Split a card out onto a gap to create a new column
+    stacks = HandStacks.moveCardInStacks(stacks, "ad", { kind: "newColumn", insertCol: 4 });
+    assert.deepEqual(stacks[3], ["as"]);
+    assert.deepEqual(stacks[4], ["ad"]);
+
+    // Preserve custom columns across card plays & slot newly received tribute card cleanly
+    const afterPlayAndTribute = hand
+      .filter((c) => c.id !== "rj1" && c.id !== "6s")
+      .concat([{ id: "5c", rank: 5, suit: "C" }]);
+    const synced = HandStacks.syncStacksWithHand(stacks, afterPlayAndTribute, 5);
+    // rj1 column pruned, 6s removed from custom stack, new 5c slotted into existing 5h column
+    assert.equal(synced.some((col) => col.includes("rj1")), false);
+    assert.deepEqual(synced[1], ["5h", "5c"]);
+    assert.equal(synced.some((col) => JSON.stringify(col) === JSON.stringify(["9s", "8d", "7c", "5s"])), true);
+
+    // Verify UI wiring and all 5 languages for Spectator + Solitaire Stacked strings
+    const html = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
+    const appJs = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
+    const css = fs.readFileSync(path.join(__dirname, "..", "public", "style.css"), "utf8");
+    assert.equal(html.includes('id="watch"'), true);
+    assert.equal(html.includes('id="spectator-bar"'), true);
+    assert.equal(html.includes('id="spectator-count"'), true);
+    assert.equal(html.includes('id="hand-layout-toggle"'), true);
+    assert.equal(html.includes('id="hand-layout-toggle-drawer"'), true);
+    assert.match(appJs, /HAND_LAYOUT_STORAGE_KEY\s*=\s*"guandan-hand-layout"/);
+    assert.match(css, /\.hand\.stacked-mode/);
+
+    const newKeys = [
+      "watchTable",
+      "spectatingBadge",
+      "spectatorCount",
+      "spectatorStatus",
+      "spectatorLobbyStatus",
+      "statusMatchTeamWon",
+      "statusMatchTeamWonOn",
+      "handLayoutLabel",
+      "handLayoutRow",
+      "handLayoutStacked",
+      "logSpectatorJoined",
+      "logSpectatorLeft",
+    ];
+    for (const lang of ["zh-CN", "en", "fr", "de", "es"]) {
+      for (const k of newKeys) {
+        assert.ok(i18n.DICT[lang][k], `Missing ${k} in ${lang}`);
+      }
+    }
   });
 
   it("exposes optional Mobile gameplay mode alongside Standard mode with persistence, drawer, and corner indices", () => {

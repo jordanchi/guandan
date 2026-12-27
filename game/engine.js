@@ -19,7 +19,6 @@ const {
 } = require("./ai");
 const {
   chooseInterpretation,
-  hasAnyLegalPlay,
   highestTributeCard,
   legalTributeCards,
   canReturnTribute,
@@ -39,6 +38,7 @@ function createRoom(code) {
     code,
     phase: "lobby",
     seats: [null, null, null, null],
+    spectators: [],
     hostId: null,
     botDifficulty: "medium",
     hands: [[], [], [], []],
@@ -126,8 +126,60 @@ function humanCount(room) {
   return room.seats.filter((s) => s && !s.bot).length;
 }
 
+function ensureSpectators(room) {
+  if (!Array.isArray(room.spectators)) room.spectators = [];
+  return room.spectators;
+}
+
 function findPlayerSeat(room, playerId) {
   return room.seats.findIndex((s) => s && s.id === playerId);
+}
+
+function findSpectatorIndex(room, playerId) {
+  return ensureSpectators(room).findIndex((s) => s && s.id === playerId);
+}
+
+function isSpectator(room, playerId) {
+  return findPlayerSeat(room, playerId) === -1 && findSpectatorIndex(room, playerId) !== -1;
+}
+
+function isParticipant(room, playerId) {
+  return findPlayerSeat(room, playerId) !== -1 || findSpectatorIndex(room, playerId) !== -1;
+}
+
+function removeSpectator(room, playerId) {
+  const specs = ensureSpectators(room);
+  const idx = specs.findIndex((s) => s && s.id === playerId);
+  if (idx === -1) return null;
+  return specs.splice(idx, 1)[0];
+}
+
+function spectate(room, player) {
+  if (room.phase === "ended") {
+    return { error: "That table has ended." };
+  }
+  const existingSeat = findPlayerSeat(room, player.id);
+  if (existingSeat !== -1) {
+    room.seats[existingSeat].connected = true;
+    room.seats[existingSeat].name = player.name;
+    return { seat: existingSeat, alreadySeated: true };
+  }
+  const specs = ensureSpectators(room);
+  const existingSpec = specs.find((s) => s && s.id === player.id);
+  if (existingSpec) {
+    existingSpec.name = player.name;
+    existingSpec.connected = true;
+    return { spectator: true, reconnected: true };
+  }
+  specs.push({
+    id: player.id,
+    name: player.name,
+    connected: true,
+  });
+  pushLog(room, `${player.name} is watching.`, "spectatorJoined", {
+    name: player.name,
+  });
+  return { spectator: true };
 }
 
 function sit(room, player, seat, team = null) {
@@ -169,6 +221,7 @@ function sit(room, player, seat, team = null) {
   if (room.seats[seat] && !room.seats[seat].bot) {
     return { error: "That seat is taken." };
   }
+  removeSpectator(room, player.id);
   room.seats[seat] = {
     id: player.id,
     name: player.name,
@@ -196,6 +249,13 @@ function switchTeam(room, playerId, targetTeam) {
   }
   const currentSeat = findPlayerSeat(room, playerId);
   if (currentSeat === -1) {
+    const specIdx = findSpectatorIndex(room, playerId);
+    if (specIdx !== -1 && room.phase === "lobby") {
+      const spec = ensureSpectators(room)[specIdx];
+      const joined = sit(room, { id: spec.id, name: spec.name }, null, targetTeam);
+      if (joined.error) return joined;
+      return { ok: true, seat: joined.seat, fromSpectator: true };
+    }
     return { error: "You are not seated at this table." };
   }
   if (teamOf(currentSeat) === targetTeam) {
@@ -221,7 +281,13 @@ function switchTeam(room, playerId, targetTeam) {
 
 function leave(room, playerId) {
   const seat = findPlayerSeat(room, playerId);
-  if (seat === -1) return;
+  if (seat === -1) {
+    const specIdx = findSpectatorIndex(room, playerId);
+    if (specIdx !== -1) {
+      ensureSpectators(room)[specIdx].connected = false;
+    }
+    return;
+  }
   const name = room.seats[seat].name;
   if (room.phase === "lobby" || room.phase === "matchOver") {
     room.seats[seat] = null;
@@ -242,6 +308,13 @@ function leaveGame(room, playerId) {
   }
   const seat = findPlayerSeat(room, playerId);
   if (seat === -1) {
+    const removed = removeSpectator(room, playerId);
+    if (removed) {
+      pushLog(room, `${removed.name} stopped watching.`, "spectatorLeft", {
+        name: removed.name,
+      });
+      return { ok: true, spectator: true, roomEnded: false };
+    }
     return { ok: true, alreadyLeft: true };
   }
   const name = room.seats[seat].name;
@@ -677,7 +750,10 @@ function isUnplayableHumanTurn(room) {
   if (!player || player.bot) return false;
   const hand = room.hands[seat];
   if (!hand || hand.length === 0) return false;
-  return !hasAnyLegalPlay(hand, room.handLevel, room.trick.current);
+  const current = room.trick.current;
+  if (current.type === "jokerBomb" || current.type === "fourJokers") return true;
+  const currentSize = current.size || (Array.isArray(current.cards) ? current.cards.length : 0);
+  return hand.length < currentSize && hand.length < 4;
 }
 
 function autoPassTurn(room) {
@@ -981,6 +1057,8 @@ function viewFor(room, playerId) {
   const { aceAttempts, declaringTeam } = readAceState(room);
   const seat = findPlayerSeat(room, playerId);
   const you = seat === -1 ? null : seat;
+  const spectators = ensureSpectators(room);
+  const spectator = you == null && findSpectatorIndex(room, playerId) !== -1;
   let tributeEligibleIds = null;
   if (
     you != null &&
@@ -1003,6 +1081,10 @@ function viewFor(room, playerId) {
     code: room.code,
     phase: room.phase,
     you,
+    mySeat: you,
+    isSpectator: spectator,
+    spectatorCount: spectators.length,
+    spectators: spectators.map((s) => ({ name: s.name })),
     isHost: Boolean(room.hostId && room.hostId === playerId),
     botDifficulty: normalizeDifficulty(room.botDifficulty),
     handLevel: room.handLevel,
@@ -1103,6 +1185,7 @@ function viewFor(room, playerId) {
 module.exports = {
   createRoom,
   sit,
+  spectate,
   switchTeam,
   setBotDifficulty,
   leave,
@@ -1119,5 +1202,8 @@ module.exports = {
   endGame,
   viewFor,
   findPlayerSeat,
+  findSpectatorIndex,
+  isSpectator,
+  isParticipant,
   startHand,
 };

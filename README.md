@@ -12,10 +12,10 @@ npm start
 Open [http://localhost:3000](http://localhost:3000).
 
 1. Enter a name and create a table.
-2. Share the four-letter room code so others can join and pick **Red** or **Blue** in the table lobby.
-3. The host starts the match. Any empty seat is filled with a simple bot, so one person can try a full hand. Real players can join before the start and take those seats. Any player can leave a table at any time (in an active match, a bot takes over their seat so the remaining players can continue).
+2. Share the four-letter room code so others can join and pick **Red** or **Blue** in the table lobby, or click **Watch** to spectate any live table without taking a seat.
+3. The host can choose bot difficulty (**Easy**, **Medium**, or **Hard**) and starts the match. Any empty seat is filled with a bot, so one person can try a full hand. Real players can join before the start and take those seats. Any player can leave a table at any time (in an active match, a bot takes over their seat so the remaining players can continue).
 
-Play proceeds counterclockwise. Select cards, then **Play** (or **Deselect all** to clear your selection). **Pass** is allowed only when following. Drag a card between other cards in your hand to reorder them; that order stays in this browser for the current hand and does not change what the server accepts.
+Play proceeds counterclockwise. Select cards, then **Play** (or **Deselect all** to clear your selection). **Pass** is allowed only when following. Switch between **Row** and **Stacked** (Solitaire-style columns) hand views at any time, and drag cards to reorder them or stack them into custom columns; your arrangement stays in this browser for the current hand and does not change what the server accepts.
 
 ## Rules implemented
 
@@ -23,7 +23,7 @@ This table follows the public Guandan rules summarized on [Wikipedia](https://en
 
 - Two decks, 108 cards, 27 cards each
 - Partners sit opposite
-- Level cards rank above aces and below jokers
+- Level cards rank above aces and below jokers, and may also be used at their natural rank (`2`–`A`) inside straights, straight flushes, tubes, and steel plates
 - The two hearts of the current level are wild in combinations, and count as ordinary level cards when played alone
 - Combinations: single, pair, triple, full house, straight, tube (three consecutive pairs), plate (two consecutive triples)
 - Bombs: four or more of a kind, straight flush, four jokers

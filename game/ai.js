@@ -427,7 +427,6 @@ function extractPlates(byRank, wilds, allowWild, level, nonBombs) {
     let best = null;
     for (const window of PLATE_WINDOWS) {
       const ranks = windowRanks(window);
-      if (ranks.includes(level)) continue;
       let missing = 0;
       for (const r of ranks) missing += Math.max(0, 3 - byRank.get(r).length);
       if (missing > (allowWild ? Math.min(1, wilds.length) : 0)) continue;
@@ -459,7 +458,6 @@ function extractTubes(byRank, wilds, allowWild, level, nonBombs) {
     let best = null;
     for (const window of TUBE_WINDOWS) {
       const ranks = windowRanks(window);
-      if (ranks.includes(level)) continue;
       let missing = 0;
       for (const r of ranks) missing += Math.max(0, 2 - byRank.get(r).length);
       if (missing > (allowWild ? Math.min(1, wilds.length) : 0)) continue;

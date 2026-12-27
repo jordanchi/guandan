@@ -5,6 +5,8 @@ const lobbyNotice = document.getElementById("lobby-notice");
 const tableError = document.getElementById("table-error");
 
 const UI_MODE_STORAGE_KEY = "guandan-ui-mode";
+const HAND_LAYOUT_STORAGE_KEY = "guandan-hand-layout";
+const ROOM_ROLE_STORAGE_KEY = "guandan-room-role";
 
 function readSavedUiMode() {
   try {
@@ -14,20 +16,32 @@ function readSavedUiMode() {
   }
 }
 
+function readSavedHandLayout() {
+  try {
+    return localStorage.getItem(HAND_LAYOUT_STORAGE_KEY) === "stacked" ? "stacked" : "row";
+  } catch {
+    return "row";
+  }
+}
+
 const state = {
   token: localStorage.getItem("guandan-token") || null,
   name: localStorage.getItem("guandan-name") || "",
   uiMode: readSavedUiMode(),
+  handLayout: readSavedHandLayout(),
   drawerOpen: false,
   ws: null,
   transport: null,
   ready: false,
   roomCode: null,
+  roomRole: localStorage.getItem(ROOM_ROLE_STORAGE_KEY) || "player",
   roomVersion: 0,
   view: null,
   selected: new Set(),
   handOrder: [],
   handOrderKey: "",
+  handStacks: [],
+  handStacksKey: "",
   reconnecting: false,
   autoRejoining: false,
   pollTimer: null,
@@ -106,9 +120,28 @@ function applyUiMode(mode, { persist = true } = {}) {
   }
 }
 
+function applyHandLayout(layout, { persist = true } = {}) {
+  const next = layout === "stacked" ? "stacked" : "row";
+  state.handLayout = next;
+  if (persist) {
+    try {
+      localStorage.setItem(HAND_LAYOUT_STORAGE_KEY, next);
+    } catch {}
+  }
+  document.querySelectorAll("[data-hand-layout]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", String(btn.dataset.handLayout === next));
+  });
+  if (state.view && !state.view.isSpectator) {
+    renderHand();
+  }
+}
+
 function wireModeAndDrawer() {
   document.querySelectorAll("[data-ui-mode]").forEach((btn) => {
     btn.onclick = () => applyUiMode(btn.dataset.uiMode);
+  });
+  document.querySelectorAll("[data-hand-layout]").forEach((btn) => {
+    btn.onclick = () => applyHandLayout(btn.dataset.handLayout);
   });
   const menuBtn = document.getElementById("mobile-menu-btn");
   if (menuBtn) menuBtn.onclick = () => setMobileDrawerOpen(!state.drawerOpen);
@@ -139,6 +172,8 @@ function applyStaticTranslations() {
   document.getElementById("create").textContent = t("createTable");
   document.getElementById("code").placeholder = t("codePlaceholder");
   document.getElementById("join").textContent = t("joinTable");
+  const watchBtn = document.getElementById("watch");
+  if (watchBtn) watchBtn.textContent = t("watchTable");
   document.getElementById("rules-summary").textContent = t("rulesSummary");
   document.getElementById("rules-body").textContent = t("rulesBody");
   document.getElementById("table-brand").textContent = t("brand");
@@ -157,13 +192,23 @@ function applyStaticTranslations() {
   document.querySelectorAll('[data-ui-mode="mobile"]').forEach((el) => {
     el.textContent = t("modeMobile");
   });
+  document.querySelectorAll('[data-hand-layout="row"]').forEach((el) => {
+    el.textContent = t("handLayoutRow");
+  });
+  document.querySelectorAll('[data-hand-layout="stacked"]').forEach((el) => {
+    el.textContent = t("handLayoutStacked");
+  });
   const setText = (id, value) => {
     const el = document.getElementById(id);
     if (el) el.textContent = value;
   };
   setText("lbl-lobby-mode", t("layoutLabel"));
   setText("lbl-drawer-mode", t("layoutLabel"));
+  setText("lbl-drawer-hand-layout", t("handLayoutLabel"));
   setText("lbl-drawer-lang", t("languageLabel"));
+  setText("spectating-badge", t("spectatingBadge"));
+  setText("spectator-bar-badge", t("spectatingBadge"));
+  setText("spectator-leave-btn", t("leaveGame"));
   setText("mobile-drawer-title", t("menuBtn"));
   setText("mobile-log-title", t("gameLogTitle"));
   setText("drawer-rules-summary", t("rulesSummary"));
@@ -261,17 +306,23 @@ function returnToHome(notice, noticeKey = "") {
   setMobileDrawerOpen(false);
   state.lastAutoSkipSeq = 0;
   localStorage.removeItem("guandan-room");
+  localStorage.removeItem(ROOM_ROLE_STORAGE_KEY);
+  state.roomRole = "player";
   state.view = null;
   state.roomCode = null;
   state.roomVersion = 0;
   state.selected.clear();
   state.handOrder = [];
   state.handOrderKey = "";
+  state.handStacks = [];
+  state.handStacksKey = "";
+  if (drag?.holdTimer) clearTimeout(drag.holdTimer);
   drag = null;
   hideGhost();
   clearDropTargets();
   const felt = document.querySelector(".felt");
   if (felt) felt.classList.remove("your-turn");
+  table.classList.remove("spectator-view");
   table.hidden = true;
   lobby.hidden = false;
   document.getElementById("code").value = "";
@@ -301,10 +352,12 @@ function onServerMessage(msg) {
       prev.code === next.code &&
       incomingVersion === state.roomVersion;
     state.roomCode = next.code;
+    state.roomRole = next.isSpectator ? "spectator" : "player";
     if (incomingVersion > 0) state.roomVersion = incomingVersion;
     state.view = next;
     state.autoRejoining = false;
     localStorage.setItem("guandan-room", next.code);
+    localStorage.setItem(ROOM_ROLE_STORAGE_KEY, state.roomRole);
     showNotice("");
     if (sameTableAndVersion) return;
 
@@ -348,6 +401,8 @@ function onServerMessage(msg) {
       (msg.message === "No table with that code." || msg.message === "That table has ended.")
     ) {
       localStorage.removeItem("guandan-room");
+      localStorage.removeItem(ROOM_ROLE_STORAGE_KEY);
+      state.roomRole = "player";
       state.autoRejoining = false;
       return;
     }
@@ -459,7 +514,8 @@ async function recoverConnection() {
       state.reconnecting = false;
       showError(target, "");
       if (state.roomCode) {
-        send({ type: "join", code: state.roomCode, name: currentName() });
+        const type = state.roomRole === "spectator" ? "spectate" : "join";
+        send({ type, code: state.roomCode, name: currentName() });
       }
       return;
     } catch {
@@ -497,7 +553,8 @@ async function runPollOnce() {
     if (res.status === 401) {
       await connectHttp(true);
       if (state.roomCode) {
-        await postHttpMessage({ type: "join", code: state.roomCode, name: currentName() }, false);
+        const type = state.roomRole === "spectator" ? "spectate" : "join";
+        await postHttpMessage({ type, code: state.roomCode, name: currentName() }, false);
       }
       state.pollFailures = 0;
       schedulePoll(250);
@@ -526,8 +583,10 @@ async function runPollOnce() {
 function rejoinSavedRoom() {
   const code = localStorage.getItem("guandan-room");
   if (!code || !isConnected()) return;
+  const role = localStorage.getItem(ROOM_ROLE_STORAGE_KEY) === "spectator" ? "spectator" : "player";
+  state.roomRole = role;
   state.autoRejoining = true;
-  send({ type: "join", code, name: currentName() });
+  send({ type: role === "spectator" ? "spectate" : "join", code, name: currentName() });
 }
 
 async function connect() {
@@ -562,8 +621,14 @@ async function postHttpMessage(payload, allowRetry = true) {
   });
   if (res.status === 401 && allowRetry) {
     await connectHttp(true);
-    if (state.roomCode && payload.type !== "create" && payload.type !== "join") {
-      await postHttpMessage({ type: "join", code: state.roomCode, name: currentName() }, false);
+    if (
+      state.roomCode &&
+      payload.type !== "create" &&
+      payload.type !== "join" &&
+      payload.type !== "spectate"
+    ) {
+      const type = state.roomRole === "spectator" ? "spectate" : "join";
+      await postHttpMessage({ type, code: state.roomCode, name: currentName() }, false);
     }
     return postHttpMessage(payload, false);
   }
@@ -631,6 +696,15 @@ document.getElementById("join").onclick = () => {
     send({ type: "join", code, name });
   });
 };
+document.getElementById("watch").onclick = () => {
+  const name = currentName();
+  const code = document.getElementById("code").value.trim().toUpperCase();
+  showNotice("");
+  whenReady(() => {
+    send({ type: "spectate", code, name });
+  });
+};
+document.getElementById("spectator-leave-btn").onclick = () => send({ type: "leaveGame" });
 document.getElementById("play").onclick = () => {
   const view = state.view;
   if (view?.phase === "tributePay") {
@@ -1089,9 +1163,21 @@ function moveCardToIndex(fromId, insertIndex) {
 
 function clearDropTargets() {
   document
-    .querySelectorAll("#hand .card.drop-before, #hand .card.drop-after, #hand .card.drop-left-neighbor, #hand .card.drop-right-neighbor")
+    .querySelectorAll(
+      "#hand .card.drop-before, #hand .card.drop-after, #hand .card.drop-left-neighbor, #hand .card.drop-right-neighbor, #hand .card.stack-drop-before, #hand .card.stack-drop-after, #hand .hand-stack.stack-drop-target, #hand .hand-stack.stack-gap-before, #hand .hand-stack.stack-gap-after"
+    )
     .forEach((node) =>
-      node.classList.remove("drop-before", "drop-after", "drop-left-neighbor", "drop-right-neighbor")
+      node.classList.remove(
+        "drop-before",
+        "drop-after",
+        "drop-left-neighbor",
+        "drop-right-neighbor",
+        "stack-drop-before",
+        "stack-drop-after",
+        "stack-drop-target",
+        "stack-gap-before",
+        "stack-gap-after"
+      )
     );
 }
 
@@ -1293,18 +1379,352 @@ function buildHandCardNode(card, { eligibleSet, singlePickMode }) {
   return node;
 }
 
+function stacksStorageKey(view) {
+  return `guandan-hand-stacks:${view.code}:${view.handNumber}:${view.you ?? 0}`;
+}
+
+function syncHandStacks(view) {
+  const key = stacksStorageKey(view);
+  if (state.handStacksKey !== key) {
+    state.handStacksKey = key;
+    try {
+      state.handStacks = JSON.parse(localStorage.getItem(key) || "[]");
+    } catch {
+      state.handStacks = [];
+    }
+    if (!Array.isArray(state.handStacks)) state.handStacks = [];
+  }
+  const synced = HandStacks.syncStacksWithHand(state.handStacks, view.hand || [], view.handLevel);
+  state.handStacks = synced;
+  try {
+    localStorage.setItem(key, JSON.stringify(synced));
+  } catch {}
+  return synced;
+}
+
+function saveHandStacks() {
+  if (!state.handStacksKey) return;
+  try {
+    localStorage.setItem(state.handStacksKey, JSON.stringify(state.handStacks));
+  } catch {}
+}
+
+function snapshotStackColumns() {
+  const cols = [...document.querySelectorAll("#hand .hand-stack")].map((colNode, colIndex) => {
+    const r = colNode.getBoundingClientRect();
+    const cards = [...colNode.querySelectorAll(".card")].map((cardNodeEl, rowIndex) => {
+      const cr = cardNodeEl.getBoundingClientRect();
+      return {
+        node: cardNodeEl,
+        rowIndex,
+        id: cardNodeEl.dataset.id,
+        top: cr.top,
+        bottom: cr.bottom,
+        height: cr.height,
+        midY: (cr.top + cr.bottom) / 2,
+      };
+    });
+    return {
+      node: colNode,
+      colIndex,
+      left: r.left,
+      right: r.right,
+      top: r.top,
+      bottom: r.bottom,
+      midX: (r.left + r.right) / 2,
+      cards,
+    };
+  });
+  return cols;
+}
+
+function computeStackDropTarget(x, y, fromId, cols) {
+  if (!cols || !cols.length) return null;
+  const minTop = Math.min(...cols.map((c) => c.top)) - 80;
+  const maxBottom = Math.max(...cols.map((c) => c.bottom)) + 80;
+  if (y < minTop || y > maxBottom) return null;
+
+  if (x < cols[0].left - 6) {
+    return { kind: "newColumn", insertCol: 0, edge: "before", refColIndex: 0 };
+  }
+  const lastCol = cols[cols.length - 1];
+  if (x > lastCol.right + 6) {
+    return {
+      kind: "newColumn",
+      insertCol: cols.length,
+      edge: "after",
+      refColIndex: cols.length - 1,
+    };
+  }
+
+  for (let i = 0; i < cols.length - 1; i++) {
+    const gapMid = (cols[i].right + cols[i + 1].left) / 2;
+    const halfBand = state.uiMode === "mobile" ? 4.5 : 6.5;
+    if (Math.abs(x - gapMid) <= halfBand) {
+      return {
+        kind: "newColumn",
+        insertCol: i + 1,
+        edge: "after",
+        refColIndex: i,
+      };
+    }
+  }
+
+  let bestCol = null;
+  let bestDist = Infinity;
+  for (const col of cols) {
+    const dist = x < col.left ? col.left - x : x > col.right ? x - col.right : 0;
+    if (dist < bestDist || (dist === bestDist && Math.abs(x - col.midX) < Math.abs(x - (bestCol?.midX ?? 0)))) {
+      bestDist = dist;
+      bestCol = col;
+    }
+  }
+  if (!bestCol || bestDist > 44) return null;
+
+  const cards = bestCol.cards;
+  let rowIndex = cards.length;
+  for (let r = 0; r < cards.length; r++) {
+    const item = cards[r];
+    const nextItem = cards[r + 1];
+    const splitY = nextItem ? (item.top + nextItem.top) / 2 : item.midY;
+    if (y < splitY) {
+      rowIndex = r;
+      break;
+    }
+  }
+  return {
+    kind: "column",
+    colIndex: bestCol.colIndex,
+    rowIndex,
+  };
+}
+
+function applyStackDropIndicator(target, cols) {
+  clearDropTargets();
+  if (!target || !cols || !cols.length) return;
+  if (target.kind === "newColumn") {
+    const ref = cols[target.refColIndex];
+    if (!ref) return;
+    ref.node.classList.add(target.edge === "before" ? "stack-gap-before" : "stack-gap-after");
+    return;
+  }
+  const col = cols[target.colIndex];
+  if (!col) return;
+  col.node.classList.add("stack-drop-target");
+  if (!col.cards.length) return;
+  if (target.rowIndex < col.cards.length) {
+    col.cards[target.rowIndex].node.classList.add("stack-drop-before");
+  } else {
+    col.cards[col.cards.length - 1].node.classList.add("stack-drop-after");
+  }
+}
+
+function toggleCardSelection(cardId, singlePickMode) {
+  if (singlePickMode) {
+    if (state.selected.has(cardId)) state.selected.clear();
+    else {
+      state.selected.clear();
+      state.selected.add(cardId);
+    }
+  } else {
+    if (state.selected.has(cardId)) state.selected.delete(cardId);
+    else state.selected.add(cardId);
+  }
+}
+
+function buildStackedHandCardNode(card, { eligibleSet, singlePickMode }) {
+  const disabled = Boolean(eligibleSet && !eligibleSet.has(card.id));
+  const eligible = Boolean(eligibleSet && eligibleSet.has(card.id));
+  const node = cardNode(card, {
+    selected: !disabled && state.selected.has(card.id),
+    disabled,
+    eligible,
+  });
+  node.draggable = false;
+  if (disabled) return node;
+
+  const beginStackDrag = (event) => {
+    if (!drag || drag.id !== card.id || drag.moved) return;
+    drag.moved = true;
+    drag.snapshot = snapshotStackColumns();
+    node.classList.add("dragging");
+    document.getElementById("hand").classList.add("reordering");
+    try {
+      node.setPointerCapture(event.pointerId);
+    } catch {}
+    showGhost(card, event.clientX, event.clientY);
+    drag.target = computeStackDropTarget(event.clientX, event.clientY, card.id, drag.snapshot);
+    applyStackDropIndicator(drag.target, drag.snapshot);
+  };
+
+  node.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    const isTouch = event.pointerType === "touch";
+    drag = {
+      mode: "stacked",
+      id: card.id,
+      card,
+      pointerId: event.pointerId,
+      isTouch,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: false,
+      scrolling: false,
+      holdReady: !isTouch,
+      holdTimer: null,
+      snapshot: null,
+      target: null,
+    };
+    node.classList.add("held");
+    if (isTouch) {
+      drag.holdTimer = setTimeout(() => {
+        if (drag && drag.id === card.id && !drag.scrolling) {
+          drag.holdReady = true;
+        }
+      }, 150);
+    } else {
+      try {
+        node.setPointerCapture(event.pointerId);
+      } catch {}
+    }
+  });
+
+  node.addEventListener("pointermove", (event) => {
+    if (!drag || drag.id !== card.id) return;
+    const dx = event.clientX - drag.startX;
+    const dy = event.clientY - drag.startY;
+    const dist = Math.hypot(dx, dy);
+    if (!drag.moved) {
+      if (drag.isTouch && !drag.holdReady) {
+        if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+          drag.scrolling = true;
+          if (drag.holdTimer) clearTimeout(drag.holdTimer);
+          node.classList.remove("held");
+          drag = null;
+          return;
+        }
+        if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx) * 1.1) {
+          if (drag.holdTimer) clearTimeout(drag.holdTimer);
+          drag.holdReady = true;
+          beginStackDrag(event);
+          return;
+        }
+        return;
+      }
+      if (dist > 8) {
+        if (drag.holdTimer) clearTimeout(drag.holdTimer);
+        beginStackDrag(event);
+      }
+      return;
+    }
+    showGhost(card, event.clientX, event.clientY);
+    drag.target = computeStackDropTarget(event.clientX, event.clientY, card.id, drag.snapshot);
+    applyStackDropIndicator(drag.target, drag.snapshot);
+  });
+
+  node.addEventListener("pointercancel", () => {
+    if (!drag || drag.id !== card.id) return;
+    if (drag.holdTimer) clearTimeout(drag.holdTimer);
+    drag = null;
+    hideGhost();
+    clearDropTargets();
+    document.getElementById("hand").classList.remove("reordering");
+    node.classList.remove("held", "dragging");
+  });
+
+  node.addEventListener("pointerup", (event) => {
+    if (!drag || drag.id !== card.id) return;
+    if (drag.holdTimer) clearTimeout(drag.holdTimer);
+    const moved = drag.moved;
+    const fromId = drag.id;
+    const target = moved
+      ? computeStackDropTarget(event.clientX, event.clientY, fromId, drag.snapshot)
+      : null;
+    drag = null;
+    hideGhost();
+    clearDropTargets();
+    document.getElementById("hand").classList.remove("reordering");
+    node.classList.remove("held", "dragging");
+    if (moved) {
+      if (target) {
+        state.handStacks = HandStacks.moveCardInStacks(state.handStacks, fromId, target);
+        saveHandStacks();
+      }
+      renderHand();
+      updateActions();
+      return;
+    }
+    toggleCardSelection(card.id, singlePickMode);
+    renderHand();
+    updateActions();
+  });
+
+  return node;
+}
+
+function renderStackedHand(hand, view, { eligibleSet, singlePickMode, prevScrollLeft = 0 }) {
+  const stacks = syncHandStacks(view);
+  const byId = new Map((view.hand || []).map((card) => [card.id, card]));
+  const tray = document.createElement("div");
+  tray.className = "hand-stacks-tray";
+  const isMobile = state.uiMode === "mobile";
+  const cardHeight = isMobile ? 70 : 94;
+
+  stacks.forEach((colIds, colIndex) => {
+    const colEl = document.createElement("div");
+    colEl.className = "hand-stack";
+    colEl.dataset.stackIndex = String(colIndex);
+    const count = colIds.length;
+    let peek = isMobile ? 20 : 24;
+    if (isMobile && count >= 5) {
+      peek = Math.max(14, Math.floor((152 - cardHeight) / Math.max(1, count - 1)));
+    } else if (!isMobile && count >= 6) {
+      peek = Math.max(18, Math.floor((214 - cardHeight) / Math.max(1, count - 1)));
+    }
+    colEl.style.setProperty("--stack-overlap", `${-(cardHeight - peek)}px`);
+    colIds.forEach((id) => {
+      const card = byId.get(id);
+      if (!card) return;
+      colEl.appendChild(buildStackedHandCardNode(card, { eligibleSet, singlePickMode }));
+    });
+    if (colEl.children.length > 0) tray.appendChild(colEl);
+  });
+
+  hand.appendChild(tray);
+  if (prevScrollLeft > 0) {
+    tray.scrollLeft = prevScrollLeft;
+  }
+}
+
 function renderHand() {
   const hand = document.getElementById("hand");
+  const prevTray = hand.querySelector(".hand-stacks-tray");
+  const prevScrollLeft = prevTray ? prevTray.scrollLeft : 0;
   hand.innerHTML = "";
   const view = state.view;
-  if (!view) return;
+  if (!view || view.isSpectator) {
+    hand.classList.remove("stacked-mode");
+    hand.hidden = Boolean(view?.isSpectator);
+    return;
+  }
+  hand.hidden = false;
   const eligibleSet = Array.isArray(view.tributeEligibleIds)
     ? new Set(view.tributeEligibleIds)
     : null;
   const singlePickMode = Boolean(eligibleSet);
   const cards = orderedHand(view);
-  if (!cards.length) return;
+  if (!cards.length) {
+    hand.classList.remove("stacked-mode");
+    return;
+  }
 
+  if (state.handLayout === "stacked") {
+    hand.classList.add("stacked-mode");
+    renderStackedHand(hand, view, { eligibleSet, singlePickMode, prevScrollLeft });
+    return;
+  }
+
+  hand.classList.remove("stacked-mode");
   if (state.uiMode === "mobile") {
     const splitAt = cards.length <= 7 ? cards.length : Math.ceil(cards.length / 2);
     const chunks = splitAt < cards.length ? [cards.slice(0, splitAt), cards.slice(splitAt)] : [cards];
@@ -1400,7 +1820,30 @@ function render() {
   if (!view) return;
   lobby.hidden = true;
   table.hidden = false;
+  table.classList.toggle("spectator-view", Boolean(view.isSpectator));
   document.getElementById("room-code").textContent = view.code;
+  const specCountEl = document.getElementById("spectator-count");
+  if (specCountEl) {
+    const count = Number(view.spectatorCount) || 0;
+    specCountEl.hidden = count <= 0;
+    specCountEl.textContent = count > 0 ? t("spectatorCount", { count }) : "";
+  }
+  const specBadgeEl = document.getElementById("spectating-badge");
+  if (specBadgeEl) specBadgeEl.hidden = !view.isSpectator;
+  const specBarEl = document.getElementById("spectator-bar");
+  const specBarTextEl = document.getElementById("spectator-bar-text");
+  if (specBarEl) {
+    specBarEl.hidden = !view.isSpectator;
+    if (specBarTextEl && view.isSpectator) {
+      specBarTextEl.textContent =
+        view.phase === "lobby" ? t("spectatorLobbyStatus") : t("spectatorStatus");
+    }
+  }
+  const showHandLayoutToggle = Boolean(!view.isSpectator && view.hand && view.hand.length > 0);
+  const handLayoutToggle = document.getElementById("hand-layout-toggle");
+  if (handLayoutToggle) handLayoutToggle.hidden = !showHandLayoutToggle;
+  const drawerHandRow = document.getElementById("drawer-hand-layout-row");
+  if (drawerHandRow) drawerHandRow.hidden = !showHandLayoutToggle;
   const lvl1El = document.getElementById("lvl-t1");
   const lvl2El = document.getElementById("lvl-t2");
   const handLvlEl = document.getElementById("hand-level");
@@ -1425,8 +1868,9 @@ function render() {
   if (feltEl) feltEl.classList.toggle("your-turn", isMyAction);
 
   let status = "";
-  if (view.phase === "lobby") status = t("statusLobby");
-  else if (paying) {
+  if (view.phase === "lobby") {
+    status = view.isSpectator ? t("spectatorLobbyStatus") : t("statusLobby");
+  } else if (paying) {
     status = t("statusTributePay");
   } else if (view.phase === "tributePay") {
     status = t("statusTributeWait");
@@ -1442,7 +1886,12 @@ function render() {
   } else if (view.phase === "matchOver") {
     const attempt = view.lastResult?.wonOnAceAttempt;
     const levelText = attempt ? `A${attempt}` : null;
-    if (view.winnerTeam === view.yourTeam) {
+    if (view.isSpectator || view.yourTeam == null) {
+      const team = tTeam(view.winnerTeam);
+      status = levelText
+        ? t("statusMatchTeamWonOn", { team, level: levelText })
+        : t("statusMatchTeamWon", { team });
+    } else if (view.winnerTeam === view.yourTeam) {
       status = levelText ? t("statusMatchWonOn", { level: levelText }) : t("statusMatchWon");
     } else {
       status = levelText ? t("statusMatchLostOn", { level: levelText }) : t("statusMatchLost");
@@ -1488,14 +1937,20 @@ function render() {
 function updateActions() {
   const view = state.view;
   if (!view) return;
-  const isHost = Boolean(view.isHost);
-  const myTurn = view.you != null && view.turn === view.you;
+  const isSpectator = Boolean(view.isSpectator);
+  const isHost = Boolean(view.isHost) && !isSpectator;
+  const myTurn = !isSpectator && view.you != null && view.turn === view.you;
   const playing = view.phase === "playing";
-  const paying = view.phase === "tributePay" && view.tribute?.pendingPayments?.includes(view.you);
-  const returning = view.phase === "tributeReturn" && view.tribute?.pendingReturns?.includes(view.you);
+  const paying =
+    !isSpectator && view.phase === "tributePay" && view.tribute?.pendingPayments?.includes(view.you);
+  const returning =
+    !isSpectator && view.phase === "tributeReturn" && view.tribute?.pendingReturns?.includes(view.you);
   const hideCardActions =
-    state.uiMode === "mobile" &&
-    (view.phase === "lobby" || view.phase === "handOver" || view.phase === "matchOver");
+    isSpectator ||
+    (state.uiMode === "mobile" &&
+      (view.phase === "lobby" || view.phase === "handOver" || view.phase === "matchOver"));
+  const actionsEl = document.querySelector(".actions");
+  if (actionsEl) actionsEl.hidden = isSpectator;
   const playBtn = document.getElementById("play");
   const deselectBtn = document.getElementById("deselect");
   const passBtn = document.getElementById("pass");
@@ -1514,11 +1969,12 @@ function updateActions() {
   passBtn.disabled = !(playing && myTurn && view.trick?.current);
   document.getElementById("start").hidden = !(view.phase === "lobby" && isHost);
   document.getElementById("next").hidden = !(view.phase === "handOver" && isHost);
-  document.getElementById("leave-game").hidden = view.you == null;
+  const canLeave = view.you != null || isSpectator;
+  document.getElementById("leave-game").hidden = !canLeave;
   document.getElementById("end-game").hidden = !isHost;
   const mLeave = document.getElementById("mobile-leave-game");
   const mEnd = document.getElementById("mobile-end-game");
-  if (mLeave) mLeave.hidden = view.you == null;
+  if (mLeave) mLeave.hidden = !canLeave;
   if (mEnd) mEnd.hidden = !isHost;
 }
 
@@ -1534,4 +1990,5 @@ populateLangSelectors();
 applyStaticTranslations();
 wireModeAndDrawer();
 applyUiMode(state.uiMode, { persist: false });
+applyHandLayout(state.handLayout, { persist: false });
 connect();

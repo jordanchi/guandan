@@ -421,6 +421,30 @@ async function handleAction(meta, msg, { sourceWs = null, ip = "unknown" } = {})
     ];
   }
 
+  if (msg.type === "spectate") {
+    const code = cleanCode(msg.code);
+    if (!code) return [{ type: "error", message: "Enter a table code." }];
+    const watched = await mutateRoom(
+      code,
+      (room) => {
+        const result = engine.spectate(room, { id: meta.playerId, name: meta.name });
+        if (result.error) return { error: result.error };
+        return { changed: true };
+      },
+      sourceWs
+    );
+    if (watched.notFound) return [{ type: "error", message: "No table with that code." }];
+    if (watched.error) return [{ type: "error", message: watched.error }];
+    meta.roomCode = watched.room.code;
+    return [
+      {
+        type: "state",
+        version: watched.version,
+        state: engine.viewFor(watched.room, meta.playerId),
+      },
+    ];
+  }
+
   const roomCode = meta.roomCode;
   if (!roomCode) {
     return [{ type: "error", message: "Join a table first." }];
@@ -468,18 +492,22 @@ async function handleAction(meta, msg, { sourceWs = null, ip = "unknown" } = {})
       engine.startMatch(room, meta.playerId, { fillEmpty: msg.fillEmpty !== false }),
     play: (room) => {
       const seat = engine.findPlayerSeat(room, meta.playerId);
+      if (seat === -1) return { error: "Spectators cannot play." };
       return engine.playCards(room, seat, msg.cardIds || []);
     },
     pass: (room) => {
       const seat = engine.findPlayerSeat(room, meta.playerId);
+      if (seat === -1) return { error: "Spectators cannot play." };
       return engine.passTurn(room, seat);
     },
     payTribute: (room) => {
       const seat = engine.findPlayerSeat(room, meta.playerId);
+      if (seat === -1) return { error: "Spectators cannot play." };
       return engine.applyTribute(room, seat, msg.cardId);
     },
     returnTribute: (room) => {
       const seat = engine.findPlayerSeat(room, meta.playerId);
+      if (seat === -1) return { error: "Spectators cannot play." };
       return engine.applyReturn(room, seat, msg.cardId);
     },
     nextHand: (room) => engine.nextHand(room, meta.playerId),
@@ -522,7 +550,7 @@ async function dropWsConnection(meta) {
   try {
     await mutateRoom(meta.roomCode, (room) => {
       if (room.phase === "ended") return { changed: false };
-      if (engine.findPlayerSeat(room, meta.playerId) === -1) return { changed: false };
+      if (!engine.isParticipant(room, meta.playerId)) return { changed: false };
       engine.leave(room, meta.playerId);
       return { changed: true };
     });
@@ -687,7 +715,7 @@ app.get("/api/poll", async (req, res) => {
       return;
     }
 
-    if (engine.findPlayerSeat(current.room, session.meta.playerId) === -1) {
+    if (!engine.isParticipant(current.room, session.meta.playerId)) {
       session.meta.roomCode = null;
       await upsertSession(session.token, session.meta);
       res.json({ version: 0, messages: [] });
